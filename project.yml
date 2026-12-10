@@ -1,0 +1,33 @@
+﻿name: NestorAI
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  NestorAI:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    resources:
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.nestorai
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Nestor AI"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nestor AI listens for your Hey Bro wake word and voice commands in Turkish and English."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Used for on-device transcription and language practice."
+        INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Creates and reads your Apple Reminders with spoken audio notifications."
+        INFOPLIST_KEY_NSContactsUsageDescription: "Finds email recipients by name when drafting emails by voice."
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Checks local weather for your daily briefing and nearby places for navigation."
+        OTHER_LDFLAGS: "$(inherited) -lc++"
+    info:
+      path: Sources/Info.plist
+      properties:
+        UIBackgroundModes:
+          - audio
+        NSSupportsLiveActivities: true

@@ -1,5 +1,10 @@
-﻿.DS_Store
+.DS_Store
 *.xcodeproj
 build/
 DerivedData/
 .swiftpm/
+Sources/Info.plist
+SourcePackages/
+
+# Wake-word model: downloaded and generated in CI by scripts/fetch-kws-model.sh
+Resources/KWS/

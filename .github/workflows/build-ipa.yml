@@ -1,4 +1,4 @@
-﻿name: Build Unsigned iOS IPA
+name: Build Unsigned iOS IPA
 
 on:
   push:
@@ -15,8 +15,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Select newest Xcode
+        run: |
+          XCODE=$( (ls -d /Applications/Xcode_26*.app 2>/dev/null || true) | grep -vi beta | tail -n 1 )
+          if [ -n "$XCODE" ]; then
+            sudo xcode-select -s "$XCODE/Contents/Developer"
+          else
+            echo "::warning::No Xcode 26 found; iOS 26 Liquid Glass APIs will use fallbacks."
+          fi
+          xcodebuild -version
+
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Cache wake-word model
+        uses: actions/cache@v4
+        with:
+          path: |
+            Resources/KWS
+            build/kws-bpe
+          key: kws-${{ hashFiles('scripts/fetch-kws-model.sh') }}
+
+      - name: Fetch wake-word model and generate keywords
+        run: bash scripts/fetch-kws-model.sh
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: SourcePackages
+          key: spm-${{ hashFiles('project.yml') }}
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -29,6 +56,7 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "build/${APP_NAME}.xcarchive" \
+            -clonedSourcePackagesDirPath SourcePackages \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
@@ -37,7 +65,8 @@ jobs:
         run: |
           mkdir -p build/Payload
           cp -r "build/${APP_NAME}.xcarchive/Products/Applications/${APP_NAME}.app" build/Payload/
-          cd build && zip -r "${APP_NAME}-unsigned.ipa" Payload
+          ls -la "build/Payload/${APP_NAME}.app/KWS"
+          cd build && zip -qr "${APP_NAME}-unsigned.ipa" Payload
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4

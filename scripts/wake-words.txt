@@ -1,0 +1,3 @@
+# One wake phrase per line: PHRASE @DISPLAY_NAME
+# Tokenized against the model's bpe.model by scripts/fetch-kws-model.sh.
+HEY BRO @HEY_BRO

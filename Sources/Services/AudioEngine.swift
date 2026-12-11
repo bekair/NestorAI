@@ -1,0 +1,185 @@
+import AVFoundation
+
+/// Owns the app's single `AVAudioEngine` and microphone tap.
+///
+/// Every input buffer is converted to 16 kHz mono Float32 and handed to the current
+/// frame handler (the wake-word detector now, Gemini Live in Phase 2), so the
+/// microphone never has to be torn down when the consumer changes.
+final class AudioEngine {
+    static let shared = AudioEngine()
+
+    /// Called on the audio thread with 16 kHz mono samples and their RMS level (0...1).
+    typealias FrameHandler = @Sendable (_ samples: [Float], _ level: Float) -> Void
+
+    static let sampleRate: Double = 16_000
+
+    /// Called on the main queue when the engine stopped and could not restart
+    /// (for example after an interruption that did not end cleanly).
+    var onUnexpectedStop: ((String) -> Void)?
+
+    private let engine = AVAudioEngine()
+    private let targetFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: AudioEngine.sampleRate,
+        channels: 1,
+        interleaved: false
+    )!
+    private var converter: AVAudioConverter?
+    private let handlerLock = NSLock()
+    private var frameHandler: FrameHandler?
+    private(set) var isRunning = false
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        observeSession()
+    }
+
+    func setFrameHandler(_ handler: FrameHandler?) {
+        handlerLock.lock()
+        frameHandler = handler
+        handlerLock.unlock()
+    }
+
+    func start() throws {
+        guard !isRunning else { return }
+        try configureSession()
+        try installTap()
+        engine.prepare()
+        try engine.start()
+        isRunning = true
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        isRunning = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // MARK: - Setup
+
+    private func configureSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        // `.allowBluetooth` is the HFP option (renamed `.allowBluetoothHFP` in the iOS 26 SDK).
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]
+        )
+        try? session.setPreferredSampleRate(AudioEngine.sampleRate)
+        try? session.setPreferredIOBufferDuration(0.02)
+        try session.setActive(true)
+    }
+
+    private func installTap() throws {
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw AudioEngineError.noInput
+        }
+        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            throw AudioEngineError.converterUnavailable
+        }
+        self.converter = converter
+
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1_600, format: inputFormat) { [weak self] buffer, _ in
+            self?.process(buffer)
+        }
+    }
+
+    private func process(_ buffer: AVAudioPCMBuffer) {
+        guard let converter else { return }
+        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+
+        var delivered = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if delivered {
+                status.pointee = .noDataNow
+                return nil
+            }
+            delivered = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, output.frameLength > 0, let channel = output.floatChannelData?[0] else { return }
+
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        var sumOfSquares: Float = 0
+        for sample in samples { sumOfSquares += sample * sample }
+        let rms = (sumOfSquares / Float(samples.count)).squareRoot()
+        let level = min(1, rms * 8)
+
+        handlerLock.lock()
+        let handler = frameHandler
+        handlerLock.unlock()
+        handler?(samples, level)
+    }
+
+    // MARK: - Interruptions & route changes
+
+    private func observeSession() {
+        let center = NotificationCenter.default
+
+        observers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            self?.handleInterruption(note)
+        })
+
+        // Fires when the input format changes (e.g. AirPods connect) — the tap must be rebuilt.
+        observers.append(center.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.restart(reason: "Audio route changed")
+        })
+
+        observers.append(center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.restart(reason: "Audio services were reset")
+        })
+    }
+
+    private func handleInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            // The system already paused the engine; keep `isRunning` so we know to resume.
+            break
+        case .ended:
+            restart(reason: "Audio was interrupted (call or Siri)")
+        @unknown default:
+            break
+        }
+    }
+
+    private func restart(reason: String) {
+        guard isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        isRunning = false
+        do {
+            try start()
+        } catch {
+            onUnexpectedStop?("\(reason) and listening could not resume: \(error.localizedDescription)")
+        }
+    }
+}
+
+enum AudioEngineError: LocalizedError {
+    case noInput
+    case converterUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .noInput: return "No microphone input is available."
+        case .converterUnavailable: return "Could not convert microphone audio to 16 kHz."
+        }
+    }
+}

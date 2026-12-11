@@ -1,19 +1,29 @@
-﻿name: NestorAI
+name: NestorAI
 options:
   bundleIdPrefix: com.personal
   deploymentTarget:
     iOS: "18.0"
+packages:
+  sherpa-onnx:
+    url: https://github.com/k2-fsa/sherpa-onnx
+    exactVersion: 2.0.4
 targets:
   NestorAI:
     type: application
     platform: iOS
     sources:
       - path: Sources
-    resources:
-      - path: Resources
+      # Wake-word model folder (created by scripts/fetch-kws-model.sh), bundled as "KWS/".
+      - path: Resources/KWS
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: sherpa-onnx
+        product: sherpa-onnx
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.nestorai
+        SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "Nestor AI"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

@@ -57,6 +57,7 @@ jobs:
             -destination "generic/platform=iOS" \
             -archivePath "build/${APP_NAME}.xcarchive" \
             -clonedSourcePackagesDirPath SourcePackages \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
@@ -66,6 +67,11 @@ jobs:
           mkdir -p build/Payload
           cp -r "build/${APP_NAME}.xcarchive/Products/Applications/${APP_NAME}.app" build/Payload/
           ls -la "build/Payload/${APP_NAME}.app/KWS" "build/Payload/${APP_NAME}.app/PlugIns"
+          for plist in "build/Payload/${APP_NAME}.app/Info.plist" "build/Payload/${APP_NAME}.app/PlugIns/NestorWidgets.appex/Info.plist"; do
+            version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")
+            echo "$plist -> CFBundleVersion $version"
+            [ -n "$version" ] || { echo "::error::CFBundleVersion missing in $plist"; exit 1; }
+          done
           cd build && zip -qr "${APP_NAME}-unsigned.ipa" Payload
 
       - name: Upload unsigned IPA artifact

@@ -3,6 +3,8 @@ import SwiftUI
 struct ContentView: View {
     @Environment(WakeWordService.self) private var wakeWord
     @AppStorage(StorageKeys.wakeWordEnabled) private var wakeWordEnabled = false
+    @AppStorage(StorageKeys.assistantLanguage) private var language: AssistantLanguage = .auto
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
@@ -30,5 +32,10 @@ struct ContentView: View {
                 wakeWord.stop()
             }
         }
+        // Live Activities can only start in the foreground, so (re)start it whenever we return.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { wakeWord.refreshLiveActivity() }
+        }
+        .onChange(of: language) { _, _ in wakeWord.refreshLiveActivity() }
     }
 }

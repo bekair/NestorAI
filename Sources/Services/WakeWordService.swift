@@ -1,9 +1,9 @@
 import AVFoundation
-import AudioToolbox
 import Observation
+import UIKit
 
-/// Listens for "Hey Bro" through the shared `AudioEngine` and exposes the
-/// assistant state the UI renders.
+/// Listens for "Hey Bro" through the shared `AudioEngine`, gives feedback when it hears it
+/// (chime, haptic, spoken reply, Live Activity) and exposes the state the UI renders.
 @Observable
 @MainActor
 final class WakeWordService {
@@ -13,8 +13,9 @@ final class WakeWordService {
     private(set) var detectionCount = 0
     private(set) var lastDetection: Date?
     private(set) var transcript: [TranscriptLine] = []
+    private(set) var sensitivity: WakeSensitivity = .current
 
-    let threshold: Float = 0.25
+    var liveActivityError: String? { liveActivity.lastError }
 
     /// Phase 2 hooks Gemini Live in here.
     @ObservationIgnored var onWakeWordDetected: (() -> Void)?
@@ -22,14 +23,21 @@ final class WakeWordService {
     @ObservationIgnored private var detector: KeywordDetector?
     @ObservationIgnored private var commandTimeout: Task<Void, Never>?
     @ObservationIgnored private var lastLevelUpdate: TimeInterval = 0
+    @ObservationIgnored private let liveActivity = LiveActivityController()
+    @ObservationIgnored private let speech = AVSpeechSynthesizer()
 
     /// How long the placeholder "listening to command" state lasts until Gemini Live exists.
-    private let placeholderCommandDuration: Duration = .seconds(5)
+    private let placeholderCommandDuration: Duration = .seconds(4)
 
     init() {
         AudioEngine.shared.onUnexpectedStop = { [weak self] message in
             Task { @MainActor in self?.handleUnexpectedStop(message) }
         }
+        LiveActivityBridge.onStop = { [weak self] in
+            UserDefaults.standard.set(false, forKey: StorageKeys.wakeWordEnabled)
+            self?.stop()
+        }
+        liveActivity.endLeftovers()
     }
 
     func start() async {
@@ -40,27 +48,11 @@ final class WakeWordService {
             errorMessage = "Microphone access is off. Turn it on in Settings › Nestor AI."
             return
         }
-
-        if detector == nil {
-            guard let created = KeywordDetector(threshold: threshold) else {
-                errorMessage = "The wake-word model is missing from this build."
-                return
-            }
-            created.onDetect = { [weak self] keyword in
-                Task { @MainActor in self?.handleDetection(keyword) }
-            }
-            detector = created
-        }
-        guard let detector else { return }
-
-        AudioEngine.shared.setFrameHandler { [weak self] samples, level in
-            detector.accept(samples)
-            Task { @MainActor in self?.updateLevel(level) }
-        }
+        guard installDetector() else { return }
 
         do {
             try AudioEngine.shared.start()
-            state = .listeningForWakeWord
+            setState(.listeningForWakeWord)
         } catch {
             AudioEngine.shared.setFrameHandler(nil)
             errorMessage = "Could not start the microphone: \(error.localizedDescription)"
@@ -73,26 +65,110 @@ final class WakeWordService {
         AudioEngine.shared.stop()
         detector?.reset()
         audioLevel = 0
-        state = .sleeping
+        setState(.sleeping)
+    }
+
+    /// Rebuilds the spotter with the new sensitivity; takes effect immediately while listening.
+    func setSensitivity(_ newValue: WakeSensitivity) {
+        guard newValue != sensitivity else { return }
+        sensitivity = newValue
+        detector = nil
+        if state.isActive { _ = installDetector() }
+    }
+
+    /// Called when the app comes to the foreground: (re)starts the Live Activity, which
+    /// iOS only allows from the foreground, and re-reads the language.
+    func refreshLiveActivity() {
+        guard state.isActive else {
+            liveActivity.end()
+            return
+        }
+        liveActivity.show(activityState())
     }
 
     // MARK: - Private
 
+    @discardableResult
+    private func installDetector() -> Bool {
+        if detector == nil {
+            guard let created = KeywordDetector(threshold: sensitivity.threshold, score: sensitivity.score) else {
+                errorMessage = "The wake-word model is missing from this build."
+                return false
+            }
+            created.onDetect = { [weak self] keyword in
+                Task { @MainActor in self?.handleDetection(keyword) }
+            }
+            detector = created
+        }
+        guard let detector else { return false }
+
+        AudioEngine.shared.setFrameHandler { [weak self] samples, level in
+            detector.accept(samples)
+            Task { @MainActor in self?.updateLevel(level) }
+        }
+        return true
+    }
+
     private func handleDetection(_ keyword: String) {
-        guard state == .listeningForWakeWord else { return }
+        // Saying it again while already listening restarts the command window.
+        guard state == .listeningForWakeWord || state == .listeningToCommand else { return }
         detectionCount += 1
         lastDetection = .now
-        AudioServicesPlaySystemSound(1113) // short "begin listening" tone
-        state = .listeningToCommand
-        append(.system, "Wake word detected")
+        append(.system, AssistantLanguage.current.prefersTurkish ? "Seni duydum" : "Wake word detected")
+
+        giveFeedback()
+        setState(.listeningToCommand, alert: UIApplication.shared.applicationState != .active)
         onWakeWordDetected?()
 
         commandTimeout?.cancel()
         commandTimeout = Task { [weak self, placeholderCommandDuration] in
             try? await Task.sleep(for: placeholderCommandDuration)
             guard !Task.isCancelled, let self, self.state == .listeningToCommand else { return }
-            self.state = .listeningForWakeWord
+            self.setState(.listeningForWakeWord)
         }
+    }
+
+    private func giveFeedback() {
+        AudioEngine.shared.playChime()
+
+        if UIApplication.shared.applicationState == .active {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+
+        let spokenReply = UserDefaults.standard.object(forKey: StorageKeys.spokenWakeReply) as? Bool ?? true
+        if spokenReply {
+            let turkish = AssistantLanguage.current.prefersTurkish
+            let utterance = AVSpeechUtterance(string: turkish ? "Efendim?" : "Yes?")
+            utterance.voice = AVSpeechSynthesisVoice(language: turkish ? "tr-TR" : "en-US")
+            utterance.preUtteranceDelay = 0.3 // let the chime finish first
+            speech.stopSpeaking(at: .immediate)
+            speech.speak(utterance)
+        }
+    }
+
+    private func setState(_ newState: AssistantState, alert: Bool = false) {
+        state = newState
+        if newState == .sleeping {
+            liveActivity.end()
+        } else {
+            liveActivity.show(activityState(), alert: alert)
+        }
+    }
+
+    private func activityState() -> NestorActivityAttributes.ContentState {
+        let phase: NestorActivityAttributes.ContentState.Phase
+        switch state {
+        case .sleeping, .listeningForWakeWord: phase = .listening
+        case .listeningToCommand: phase = .heard
+        case .thinking: phase = .thinking
+        case .speaking: phase = .speaking
+        }
+        return .init(
+            phase: phase,
+            detections: detectionCount,
+            lastDetection: lastDetection,
+            turkish: AssistantLanguage.current.prefersTurkish
+        )
     }
 
     private func updateLevel(_ level: Float) {
@@ -107,7 +183,7 @@ final class WakeWordService {
         commandTimeout?.cancel()
         AudioEngine.shared.setFrameHandler(nil)
         audioLevel = 0
-        state = .sleeping
+        setState(.sleeping)
         errorMessage = message
     }
 

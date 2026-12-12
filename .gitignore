@@ -8,3 +8,4 @@ SourcePackages/
 
 # Wake-word model: downloaded and generated in CI by scripts/fetch-kws-model.sh
 Resources/KWS/
+Widgets/Info.plist

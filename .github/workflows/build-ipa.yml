@@ -65,7 +65,7 @@ jobs:
         run: |
           mkdir -p build/Payload
           cp -r "build/${APP_NAME}.xcarchive/Products/Applications/${APP_NAME}.app" build/Payload/
-          ls -la "build/Payload/${APP_NAME}.app/KWS"
+          ls -la "build/Payload/${APP_NAME}.app/KWS" "build/Payload/${APP_NAME}.app/PlugIns"
           cd build && zip -qr "${APP_NAME}-unsigned.ipa" Payload
 
       - name: Upload unsigned IPA artifact

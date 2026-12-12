@@ -6,6 +6,9 @@ struct SettingsView: View {
     @Environment(WakeWordService.self) private var wakeWord
     @AppStorage(StorageKeys.assistantLanguage) private var language: AssistantLanguage = .auto
     @AppStorage(StorageKeys.wakeWordEnabled) private var wakeWordEnabled = false
+    @AppStorage(StorageKeys.liveActivityEnabled) private var liveActivityEnabled = true
+    @AppStorage(StorageKeys.spokenWakeReply) private var spokenWakeReply = true
+    @AppStorage(StorageKeys.wakeSensitivity) private var sensitivity: WakeSensitivity = .medium
     @State private var showDiagnostics = false
 
     var body: some View {
@@ -45,6 +48,37 @@ struct SettingsView: View {
             .padding(.vertical, 10)
             .glassCard()
 
+            SectionCaption(text: "Wake word")
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Sensitivity")
+                        .foregroundStyle(Theme.primaryText)
+                    Spacer()
+                    SensitivityPicker(selection: $sensitivity)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassCard()
+
+                Text("Raise it if \u{201C}Hey Bro\u{201D} is missed, lower it if it triggers by itself")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.leading, 12)
+            }
+
+            SettingsToggle(
+                title: "Show in Dynamic Island & Lock Screen",
+                caption: "Shows that Hey Bro is listening and lights up when it hears you",
+                isOn: $liveActivityEnabled
+            )
+
+            SettingsToggle(
+                title: "Answer \u{201C}Yes?\u{201D} when it hears me",
+                caption: "Says \u{201C}Efendim?\u{201D} in Turkish mode, after the chime",
+                isOn: $spokenWakeReply
+            )
+
             if showDiagnostics {
                 SectionCaption(text: "Wake word diagnostics")
                 VStack(alignment: .leading, spacing: 8) {
@@ -54,13 +88,70 @@ struct SettingsView: View {
                         label: "Last detection",
                         value: wakeWord.lastDetection?.formatted(date: .omitted, time: .standard) ?? "—"
                     )
-                    DiagnosticRow(label: "Threshold", value: String(format: "%.2f", wakeWord.threshold))
+                    DiagnosticRow(
+                        label: "Threshold / boost",
+                        value: String(format: "%.2f / %.1f", wakeWord.sensitivity.threshold, wakeWord.sensitivity.score)
+                    )
+                    DiagnosticRow(label: "Live Activity", value: wakeWord.liveActivityError ?? "OK")
                 }
                 .padding(16)
                 .glassCard()
                 .transition(.opacity)
             }
         }
+        .onChange(of: sensitivity) { _, newValue in wakeWord.setSensitivity(newValue) }
+        .onChange(of: liveActivityEnabled) { _, _ in wakeWord.refreshLiveActivity() }
+    }
+}
+
+private struct SettingsToggle: View {
+    let title: String
+    let caption: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $isOn) {
+                Text(title).foregroundStyle(Theme.primaryText)
+            }
+            .tint(Theme.accentGreen)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassCard()
+
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.leading, 12)
+        }
+    }
+}
+
+private struct SensitivityPicker: View {
+    @Binding var selection: WakeSensitivity
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(WakeSensitivity.allCases) { level in
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { selection = level }
+                } label: {
+                    Text(level.rawValue)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(selection == level ? Theme.primaryText : Theme.secondaryText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selection == level {
+                                Capsule().fill(Color.white.opacity(0.2))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .glassSurface(in: Capsule(), interactive: true)
     }
 }
 

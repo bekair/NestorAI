@@ -1,3 +1,7 @@
 # One wake phrase per line: PHRASE @DISPLAY_NAME
 # Tokenized against the model's bpe.model by scripts/fetch-kws-model.sh.
+# Extra spellings catch common pronunciations of "Hey Bro"; all report HEY_BRO.
 HEY BRO @HEY_BRO
+HEY BROW @HEY_BRO
+HI BRO @HEY_BRO
+HEY BRA @HEY_BRO

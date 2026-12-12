@@ -20,6 +20,8 @@ targets:
     dependencies:
       - package: sherpa-onnx
         product: sherpa-onnx
+      # Live Activity (Dynamic Island + Lock Screen) extension, embedded in the app.
+      - target: NestorWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.nestorai
@@ -41,3 +43,22 @@ targets:
         UIBackgroundModes:
           - audio
         NSSupportsLiveActivities: true
+
+  NestorWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      # ActivityAttributes and the Stop intent are compiled into both targets.
+      - path: Sources/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.nestorai.widgets
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Nestor AI"
+    info:
+      path: Widgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

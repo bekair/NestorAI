@@ -11,8 +11,8 @@ struct AssistantView: View {
             AppBackground()
 
             VStack(spacing: 18) {
-                StatusPill(state: wakeWord.state, level: wakeWord.audioLevel)
-                    .padding(.top, 8)
+                IslandPill(state: wakeWord.state, level: wakeWord.audioLevel, turkish: language.prefersTurkish)
+                    .padding(.top, 4)
 
                 LanguageCapsulePicker(selection: $language)
 
@@ -58,34 +58,57 @@ struct AssistantView: View {
     }
 }
 
-/// In-app version of the mockup's Dynamic Island bar. A real Live Activity would need a
-/// widget extension, which the single-target sideloading setup excludes.
-private struct StatusPill: View {
+/// In-app twin of the Dynamic Island. iOS hides an app's own Live Activity while the app
+/// is open, so this black pill sits right under the island and grows when "Hey Bro" is heard.
+private struct IslandPill: View {
     let state: AssistantState
     let level: Float
+    let turkish: Bool
+
+    private var heard: Bool { state == .listeningToCommand }
 
     var body: some View {
         HStack(spacing: 12) {
             WaveformBars(level: state.isActive ? level : 0, active: state.isActive)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Hey Bro •")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Hey Bro \u{2022}")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.primaryText)
-                Text(state.statusText)
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
+                Text(statusText)
+                    .font(heard ? .subheadline.weight(.semibold) : .caption)
+                    .foregroundStyle(heard ? Color.cyan : Theme.secondaryText)
                     .contentTransition(.opacity)
             }
             Spacer(minLength: 0)
             WaveformBars(level: state.isActive ? level : 0, active: state.isActive)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 300)
-        .background(Capsule().fill(Color.black.opacity(0.55)))
-        .glassSurface(in: Capsule())
+        .padding(.horizontal, 18)
+        .padding(.vertical, heard ? 16 : 10)
+        .frame(maxWidth: heard ? 340 : 280)
+        .background(
+            Capsule()
+                .fill(Color.black)
+                .shadow(color: heard ? Color.cyan.opacity(0.45) : .clear, radius: 18)
+        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(heard ? 0.25 : 0.08), lineWidth: 1))
+        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: heard)
         .animation(.easeOut(duration: 0.2), value: state)
         .accessibilityElement(children: .combine)
+    }
+
+    private var statusText: String {
+        switch (state, turkish) {
+        case (.sleeping, false): return "Paused"
+        case (.sleeping, true): return "Duraklat\u{131}ld\u{131}"
+        case (.listeningForWakeWord, false): return "Listening for \u{201C}Hey Bro\u{201D}"
+        case (.listeningForWakeWord, true): return "\u{201C}Hey Bro\u{201D} bekleniyor"
+        case (.listeningToCommand, false): return "I\u{2019}m listening\u{2026}"
+        case (.listeningToCommand, true): return "Seni dinliyorum\u{2026}"
+        case (.thinking, false): return "Thinking\u{2026}"
+        case (.thinking, true): return "D\u{fc}\u{15f}\u{fc}n\u{fc}yorum\u{2026}"
+        case (.speaking, false): return "Speaking\u{2026}"
+        case (.speaking, true): return "Konu\u{15f}uyorum\u{2026}"
+        }
     }
 }
 

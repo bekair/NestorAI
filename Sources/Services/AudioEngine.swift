@@ -30,8 +30,47 @@ final class AudioEngine {
     private(set) var isRunning = false
     private var observers: [NSObjectProtocol] = []
 
+    // Feedback chime, played through the same engine so it works while the screen is
+    // locked and ignores the ring/silent switch (unlike system sounds).
+    private let chimePlayer = AVAudioPlayerNode()
+    private let chimeFormat = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+    private lazy var chimeBuffer: AVAudioPCMBuffer? = Self.makeChime(format: chimeFormat)
+
     private init() {
+        engine.attach(chimePlayer)
+        engine.connect(chimePlayer, to: engine.mainMixerNode, format: chimeFormat)
         observeSession()
+    }
+
+    /// Plays a short rising two-note chime. No-op when the engine is not running.
+    func playChime() {
+        guard isRunning, let chimeBuffer else { return }
+        chimePlayer.scheduleBuffer(chimeBuffer, at: nil, options: .interrupts)
+        if !chimePlayer.isPlaying { chimePlayer.play() }
+    }
+
+    private static func makeChime(format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let sampleRate = format.sampleRate
+        let duration = 0.34
+        let frameCount = AVAudioFrameCount(sampleRate * duration)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
+              let channel = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frameCount
+
+        // (start time, frequency) of each note; each decays exponentially.
+        let notes: [(start: Double, frequency: Double)] = [(0.0, 880), (0.11, 1_318.5)]
+        for frame in 0..<Int(frameCount) {
+            let t = Double(frame) / sampleRate
+            var sample = 0.0
+            for note in notes where t >= note.start {
+                let local = t - note.start
+                let attack = min(1, local / 0.008)
+                let envelope = attack * exp(-local * 14)
+                sample += 0.32 * envelope * sin(2 * .pi * note.frequency * local)
+            }
+            channel[frame] = Float(sample)
+        }
+        return buffer
     }
 
     func setFrameHandler(_ handler: FrameHandler?) {

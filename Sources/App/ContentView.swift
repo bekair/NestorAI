@@ -22,6 +22,8 @@ struct ContentView: View {
             }
         }
         .tint(Color.cyan)
+        // Location permission is asked once, on first launch (iOS never asks twice).
+        .task { LocationService.shared.requestPermissionIfNeeded() }
         // The toggle (Settings or orb tap) is the single source of truth for listening.
         .task(id: wakeWordEnabled) {
             if wakeWordEnabled {
@@ -34,7 +36,10 @@ struct ContentView: View {
         }
         // Live Activities can only start in the foreground, so (re)start it whenever we return.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { wakeWord.refreshLiveActivity() }
+            if phase == .active {
+                wakeWord.refreshLiveActivity()
+                LocationService.shared.refresh()
+            }
         }
         .onChange(of: language) { _, _ in wakeWord.refreshLiveActivity() }
     }

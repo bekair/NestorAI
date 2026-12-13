@@ -82,6 +82,8 @@ struct SettingsView: View {
             SectionCaption(text: "Gemini")
             GeminiKeyCard()
 
+            LocationCard()
+
             SectionCaption(text: "Lock Screen card status")
             VStack(alignment: .leading, spacing: 10) {
                 Text(wakeWord.liveActivityStatus.isEmpty ? "Not started yet" : wakeWord.liveActivityStatus)
@@ -209,6 +211,43 @@ private struct GeminiKeyCard: View {
             Task { await replies.generateIfNeeded(force: true) }
         } else {
             message = "Could not save the key to the Keychain."
+        }
+    }
+}
+
+/// "Share my city with Gemini" toggle plus the current place.
+private struct LocationCard: View {
+    @AppStorage(StorageKeys.shareLocation) private var shareLocation = true
+    @Environment(\.openURL) private var openURL
+    private var location: LocationService { LocationService.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $shareLocation) {
+                Text("Share my city with Gemini").foregroundStyle(Theme.primaryText)
+            }
+            .tint(Theme.accentGreen)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassCard()
+            .onChange(of: shareLocation) { _, on in if on { location.requestPermissionIfNeeded() } }
+
+            Group {
+                if !shareLocation {
+                    Text("Off: Gemini will ask which city when it needs one")
+                } else if location.authorization == .denied || location.authorization == .restricted {
+                    Button("Location is off for Nestor \u{2014} open iPhone Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                } else if let place = location.place {
+                    Text("Now: \(place). Only the city is shared, for questions like \u{201C}weather here\u{201D}")
+                } else {
+                    Text("Finding your city\u{2026}")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.leading, 12)
         }
     }
 }

@@ -96,4 +96,5 @@ enum StorageKeys {
     static let liveActivityEnabled = "liveActivityEnabled"
     static let wakeSensitivity = "wakeSensitivity"
     static let spokenWakeReply = "spokenWakeReply"
+    static let shareLocation = "shareLocation"
 }

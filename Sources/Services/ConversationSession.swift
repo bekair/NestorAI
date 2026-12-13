@@ -28,8 +28,9 @@ final class ConversationSession {
     private var assistantTurn = ""
     private var turnFinished = false
     private var greetingPlaying = false
-    /// Set after the server rejected the full setup: retry with only the basics.
-    private var minimalSetup = false
+    /// Raised each time the server rejects the setup: 1 drops resumption/compression,
+    /// 2 also drops Google Search.
+    private var fallbackLevel = 0
 
     /// Last reason Gemini closed a connection, for the diagnostics panel.
     static var lastCloseReason: String?
@@ -45,6 +46,7 @@ final class ConversationSession {
     // MARK: - Lifecycle
 
     func start() {
+        LocationService.shared.refresh()
         echoCancelling = AudioEngine.shared.setEchoCancellation(true)
         uplink.muteWhileSpeaking = !echoCancelling
 
@@ -113,12 +115,17 @@ final class ConversationSession {
                     "voiceConfig": ["prebuiltVoiceConfig": ["voiceName": AppConfig.voiceName]],
                 ],
             ],
-            "systemInstruction": ["parts": [["text": SystemPrompt.make(language: AssistantLanguage.current)]]],
+            "systemInstruction": ["parts": [["text": SystemPrompt.make(
+                language: AssistantLanguage.current,
+                place: LocationService.shared.placeForAssistant
+            )]]],
             "inputAudioTranscription": [String: Any](),
             "outputAudioTranscription": [String: Any](),
         ]
-        if !minimalSetup {
+        if fallbackLevel < 2 {
             setup["tools"] = [["googleSearch": [String: Any]()]]
+        }
+        if fallbackLevel < 1 {
             setup["sessionResumption"] = resumption
             setup["contextWindowCompression"] = ["slidingWindow": [String: Any]()]
         }
@@ -201,10 +208,10 @@ final class ConversationSession {
             Self.lastCloseReason = reason
             if ready, resumptionHandle != nil {
                 reconnect()
-            } else if !ready, !minimalSetup, !isKeyError(reason) {
+            } else if !ready, fallbackLevel < 2, !isKeyError(reason) {
                 // The server refused the setup (e.g. a field this model doesn't support):
-                // retry once with only model, voice, prompt and transcription.
-                minimalSetup = true
+                // retry with fewer options, keeping Google Search as long as possible.
+                fallbackLevel += 1
                 reconnect()
             } else {
                 end(reason: friendlyError(reason))

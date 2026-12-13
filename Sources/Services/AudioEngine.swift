@@ -106,29 +106,35 @@ final class AudioEngine {
             mode: .default,
             options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]
         )
-        try? session.setPreferredSampleRate(AudioEngine.sampleRate)
+        // Do not request a 16 kHz hardware rate: when the hardware switches rate, the input
+        // node's cached format no longer matches and installTap throws an uncatchable
+        // exception. We keep the native rate and convert in `process`.
         try? session.setPreferredIOBufferDuration(0.02)
         try session.setActive(true)
     }
 
     private func installTap() throws {
         let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+        // The hardware format is what installTap validates against.
+        let hardwareFormat = input.inputFormat(forBus: 0)
+        guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
             throw AudioEngineError.noInput
         }
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw AudioEngineError.converterUnavailable
-        }
-        self.converter = converter
+        converter = nil // rebuilt from the first buffer's real format
 
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1_600, format: inputFormat) { [weak self] buffer, _ in
+        // `format: nil` lets the engine use the node's current format, which avoids the
+        // "format mismatch" exception after route or sample-rate changes.
+        input.installTap(onBus: 0, bufferSize: 1_600, format: nil) { [weak self] buffer, _ in
             self?.process(buffer)
         }
     }
 
     private func process(_ buffer: AVAudioPCMBuffer) {
+        // Called only on the tap's audio thread, so the converter needs no locking.
+        if converter == nil || converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: targetFormat)
+        }
         guard let converter else { return }
         let ratio = targetFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64

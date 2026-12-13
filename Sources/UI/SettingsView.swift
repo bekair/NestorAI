@@ -75,9 +75,12 @@ struct SettingsView: View {
 
             SettingsToggle(
                 title: "Answer \u{201C}Yes?\u{201D} when it hears me",
-                caption: "Says \u{201C}Efendim?\u{201D} in Turkish mode, after the chime",
+                caption: "A short reply in Gemini\u{2019}s voice (\u{201C}Efendim?\u{201D}, \u{201C}Buyur.\u{201D} in Turkish), right after the chime",
                 isOn: $spokenWakeReply
             )
+
+            SectionCaption(text: "Gemini")
+            GeminiKeyCard()
 
             SectionCaption(text: "Lock Screen card status")
             VStack(alignment: .leading, spacing: 10) {
@@ -101,6 +104,8 @@ struct SettingsView: View {
                         label: "Last detection",
                         value: wakeWord.lastDetection?.formatted(date: .omitted, time: .standard) ?? "—"
                     )
+                    DiagnosticRow(label: "Gemini model", value: AppConfig.liveModel)
+                    DiagnosticRow(label: "Voice", value: AppConfig.voiceName)
                     DiagnosticRow(
                         label: "Threshold / boost",
                         value: String(format: "%.2f / %.1f", wakeWord.sensitivity.threshold, wakeWord.sensitivity.score)
@@ -113,6 +118,94 @@ struct SettingsView: View {
         }
         .onChange(of: sensitivity) { _, newValue in wakeWord.setSensitivity(newValue) }
         .onChange(of: liveActivityEnabled) { _, _ in wakeWord.refreshLiveActivity() }
+    }
+}
+
+/// Google AI Studio API key, stored only in the Keychain. The model is fixed by the
+/// developers (AppConfig) and is not user-selectable.
+private struct GeminiKeyCard: View {
+    @State private var draft = ""
+    @State private var hasKey = KeychainHelper.read(.geminiAPIKey) != nil
+    @State private var message: String?
+    private var replies: WakeReplyCache { WakeReplyCache.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: hasKey ? "checkmark.seal.fill" : "key.fill")
+                    .foregroundStyle(hasKey ? Theme.accentGreen : Theme.secondaryText)
+                Text(hasKey ? "API key saved" : "Google AI Studio API key")
+                    .foregroundStyle(Theme.primaryText)
+                Spacer()
+                if hasKey {
+                    Button("Remove", role: .destructive) {
+                        KeychainHelper.delete(.geminiAPIKey)
+                        hasKey = false
+                        message = nil
+                    }
+                    .font(.subheadline)
+                }
+            }
+
+            HStack(spacing: 8) {
+                SecureField(hasKey ? "Paste a new key to replace" : "Paste your key", text: $draft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.password)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                Button("Save") { save() }
+                    .buttonStyle(GlassPillButtonStyle(prominent: true))
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if hasKey {
+                HStack(spacing: 8) {
+                    if replies.isGenerating { ProgressView().controlSize(.small) }
+                    Text(replyStatus)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    if !replies.isGenerating {
+                        Button("Regenerate") {
+                            Task { await replies.generateIfNeeded(force: true) }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+            }
+
+            Text(message ?? "Free at aistudio.google.com \u{203A} Get API key. Stored only in this iPhone\u{2019}s Keychain.")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .padding(16)
+        .glassCard()
+    }
+
+    private var replyStatus: String {
+        if replies.isGenerating {
+            return "Creating voice replies\u{2026} \(replies.readyCount)/\(replies.totalCount)"
+        }
+        if let error = replies.lastError {
+            return "Voice replies failed: \(error)"
+        }
+        return "Voice replies ready: \(replies.readyCount)/\(replies.totalCount)"
+    }
+
+    private func save() {
+        let key = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if KeychainHelper.save(key, for: .geminiAPIKey) {
+            draft = ""
+            hasKey = true
+            message = "Saved. Say \u{201C}Hey Bro\u{201D} and talk."
+            // A new key may belong to another account: rebuild the clips with it.
+            Task { await replies.generateIfNeeded(force: true) }
+        } else {
+            message = "Could not save the key to the Keychain."
+        }
     }
 }
 

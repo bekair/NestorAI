@@ -27,8 +27,23 @@ final class AudioEngine {
     private var converter: AVAudioConverter?
     private let handlerLock = NSLock()
     private var frameHandler: FrameHandler?
+    private var liveHandler: (@Sendable ([Float]) -> Void)?
     private(set) var isRunning = false
     private var observers: [NSObjectProtocol] = []
+    /// When we last rebuilt the engine on purpose; the config-change notification that
+    /// follows (delivered asynchronously) is ignored for a short while.
+    private var lastReconfigure: TimeInterval = 0
+
+    // Gemini speech (24 kHz) and wake-reply clips.
+    private let speechPlayer = AVAudioPlayerNode()
+    private let speechFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false
+    )!
+    private let speechLock = NSLock()
+    private var pendingSpeechBuffers = 0
+
+    /// Called on the main queue whenever all queued speech has finished playing.
+    var onSpeechDrained: (() -> Void)?
 
     // Feedback chime, played through the same engine so it works while the screen is
     // locked and ignores the ring/silent switch (unlike system sounds).
@@ -39,6 +54,8 @@ final class AudioEngine {
     private init() {
         engine.attach(chimePlayer)
         engine.connect(chimePlayer, to: engine.mainMixerNode, format: chimeFormat)
+        engine.attach(speechPlayer)
+        engine.connect(speechPlayer, to: engine.mainMixerNode, format: speechFormat)
         observeSession()
     }
 
@@ -79,6 +96,103 @@ final class AudioEngine {
         handlerLock.unlock()
     }
 
+    /// Second consumer of the same 16 kHz frames (Gemini Live uplink).
+    func setLiveHandler(_ handler: (@Sendable ([Float]) -> Void)?) {
+        handlerLock.lock()
+        liveHandler = handler
+        handlerLock.unlock()
+    }
+
+    // MARK: - Speech playback
+
+    /// Queues 24 kHz, 16-bit little-endian mono PCM for playback.
+    func enqueueSpeech(_ pcm: Data) {
+        guard isRunning else { return }
+        let frames = pcm.count / 2
+        guard frames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: speechFormat, frameCapacity: AVAudioFrameCount(frames)),
+              let channel = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        pcm.withUnsafeBytes { raw in
+            for i in 0..<frames {
+                let sample = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))
+                channel[i] = Float(sample) / 32_768
+            }
+        }
+
+        speechLock.lock()
+        pendingSpeechBuffers += 1
+        speechLock.unlock()
+        speechPlayer.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.speechBufferFinished()
+        }
+        if !speechPlayer.isPlaying { speechPlayer.play() }
+    }
+
+    /// Drops everything queued (used when the user interrupts Gemini).
+    func flushSpeech() {
+        speechPlayer.stop()
+        speechLock.lock()
+        pendingSpeechBuffers = 0
+        speechLock.unlock()
+    }
+
+    var isSpeechPlaying: Bool {
+        speechLock.lock()
+        defer { speechLock.unlock() }
+        return pendingSpeechBuffers > 0
+    }
+
+    private func speechBufferFinished() {
+        speechLock.lock()
+        pendingSpeechBuffers = max(0, pendingSpeechBuffers - 1)
+        let drained = pendingSpeechBuffers == 0
+        speechLock.unlock()
+        if drained {
+            DispatchQueue.main.async { [weak self] in self?.onSpeechDrained?() }
+        }
+    }
+
+    // MARK: - Echo cancellation
+
+    /// Turns on Apple's voice processing (echo cancellation) so Gemini does not hear itself
+    /// through the speaker. Rebuilds the engine; returns whether it is now enabled.
+    @discardableResult
+    func setEchoCancellation(_ enabled: Bool) -> Bool {
+        let input = engine.inputNode
+        guard isRunning, input.isVoiceProcessingEnabled != enabled else {
+            return input.isVoiceProcessingEnabled
+        }
+        lastReconfigure = ProcessInfo.processInfo.systemUptime
+
+        input.removeTap(onBus: 0)
+        engine.stop()
+        do {
+            try input.setVoiceProcessingEnabled(enabled)
+            if enabled {
+                // Keep other apps' audio (music, podcasts) as loud as possible.
+                input.voiceProcessingOtherAudioDuckingConfiguration =
+                    AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                        enableAdvancedDucking: false,
+                        duckingLevel: .min
+                    )
+            }
+        } catch {
+            // Not fatal: the conversation falls back to not listening while Gemini speaks.
+        }
+        do {
+            try installTap()
+            engine.prepare()
+            try engine.start()
+        } catch {
+            isRunning = false
+            onUnexpectedStop?("Could not restart the microphone: \(error.localizedDescription)")
+        }
+        return input.isVoiceProcessingEnabled
+    }
+
+    var isEchoCancelling: Bool { engine.inputNode.isVoiceProcessingEnabled }
+
     func start() throws {
         guard !isRunning else { return }
         try configureSession()
@@ -93,6 +207,11 @@ final class AudioEngine {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
+        flushSpeech()
+        if engine.inputNode.isVoiceProcessingEnabled {
+            lastReconfigure = ProcessInfo.processInfo.systemUptime
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+        }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -161,8 +280,10 @@ final class AudioEngine {
 
         handlerLock.lock()
         let handler = frameHandler
+        let live = liveHandler
         handlerLock.unlock()
         handler?(samples, level)
+        live?(samples)
     }
 
     // MARK: - Interruptions & route changes
@@ -180,7 +301,9 @@ final class AudioEngine {
         observers.append(center.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
-            self?.restart(reason: "Audio route changed")
+            guard let self,
+                  ProcessInfo.processInfo.systemUptime - self.lastReconfigure > 1.5 else { return }
+            self.restart(reason: "Audio route changed")
         })
 
         observers.append(center.addObserver(

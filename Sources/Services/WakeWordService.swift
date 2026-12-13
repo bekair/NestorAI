@@ -18,18 +18,17 @@ final class WakeWordService {
     /// Refreshed after every Live Activity call so the diagnostics view updates.
     private(set) var liveActivityStatus = ""
 
-    /// Phase 2 hooks Gemini Live in here.
-    @ObservationIgnored var onWakeWordDetected: (() -> Void)?
-
     @ObservationIgnored private var detector: KeywordDetector?
     @ObservationIgnored private var commandTimeout: Task<Void, Never>?
     @ObservationIgnored private var lastLevelUpdate: TimeInterval = 0
     @ObservationIgnored private var commandWindow: (start: Date, end: Date)?
     @ObservationIgnored private let liveActivity = LiveActivityController()
-    @ObservationIgnored private let speech = AVSpeechSynthesizer()
+    @ObservationIgnored private var conversation: ConversationSession?
 
-    /// How long the placeholder "listening to command" state lasts until Gemini Live exists.
-    private let placeholderCommandDuration: Duration = .seconds(4)
+    /// Without an API key, how long "Hey Bro" keeps the heard state before going back.
+    private let noKeyCommandDuration: Duration = .seconds(4)
+
+    var isInConversation: Bool { conversation != nil }
 
     init() {
         AudioEngine.shared.onUnexpectedStop = { [weak self] message in
@@ -61,6 +60,7 @@ final class WakeWordService {
         do {
             try AudioEngine.shared.start()
             setState(.listeningForWakeWord)
+            Task { await WakeReplyCache.shared.generateIfNeeded() }
         } catch {
             AudioEngine.shared.setFrameHandler(nil)
             errorMessage = "Could not start the microphone: \(error.localizedDescription)"
@@ -68,6 +68,7 @@ final class WakeWordService {
     }
 
     func stop() {
+        endConversation()
         commandTimeout?.cancel()
         AudioEngine.shared.setFrameHandler(nil)
         AudioEngine.shared.stop()
@@ -132,28 +133,45 @@ final class WakeWordService {
     }
 
     private func handleDetection(_ keyword: String) {
-        // Saying it again while already listening restarts the command window.
-        guard state == .listeningForWakeWord || state == .listeningToCommand else { return }
+        // During a conversation Gemini is listening already (and may say "bro" itself).
+        guard state == .listeningForWakeWord || (state == .listeningToCommand && conversation == nil) else { return }
         detectionCount += 1
         lastDetection = .now
-        append(.system, AssistantLanguage.current.prefersTurkish ? "Seni duydum" : "Wake word detected")
-
-        giveFeedback()
-
+        let turkish = AssistantLanguage.current.prefersTurkish
+        append(.system, turkish ? "Seni duydum" : "Wake word detected")
         commandTimeout?.cancel()
-        let now = Date.now
-        commandWindow = (now, now.addingTimeInterval(TimeInterval(placeholderCommandDuration.components.seconds)))
-        commandTimeout = Task { [weak self, placeholderCommandDuration] in
-            try? await Task.sleep(for: placeholderCommandDuration)
-            guard !Task.isCancelled, let self, self.state == .listeningToCommand else { return }
-            self.commandWindow = nil
-            self.setState(.listeningForWakeWord)
+
+        guard let apiKey = KeychainHelper.read(.geminiAPIKey) else {
+            giveFeedback(session: nil)
+            append(.system, turkish
+                ? "Konuşabilmem için Ayarlar'a Gemini API anahtarını ekle."
+                : "Add your Gemini API key in Settings so I can talk.")
+            startCommandWindow(until: Date.now.addingTimeInterval(TimeInterval(noKeyCommandDuration.components.seconds)))
+            commandTimeout = Task { [weak self, noKeyCommandDuration] in
+                try? await Task.sleep(for: noKeyCommandDuration)
+                guard !Task.isCancelled, let self, self.state == .listeningToCommand else { return }
+                self.commandWindow = nil
+                self.setState(.listeningForWakeWord)
+            }
+            setState(.listeningToCommand, alert: UIApplication.shared.applicationState != .active)
+            return
         }
+
+        let session = ConversationSession(apiKey: apiKey, turkishFirst: turkish)
+        conversation = session
+        session.onPhaseChange = { [weak self] phase in self?.conversationPhaseChanged(phase) }
+        session.onUserText = { [weak self] text in self?.updateLastLine(.user, text) }
+        session.onAssistantText = { [weak self] text in self?.updateLastLine(.assistant, text) }
+        session.onEnd = { [weak self] reason in self?.conversationEnded(reason) }
+        // Starts echo cancellation (restarts the engine), so feedback is played afterwards.
+        session.start()
+        giveFeedback(session: session)
+
+        startCommandWindow(until: session.idleDeadline ?? Date.now.addingTimeInterval(AppConfig.conversationIdleTimeout))
         setState(.listeningToCommand, alert: UIApplication.shared.applicationState != .active)
-        onWakeWordDetected?()
     }
 
-    private func giveFeedback() {
+    private func giveFeedback(session: ConversationSession?) {
         AudioEngine.shared.playChime()
 
         if UIApplication.shared.applicationState == .active {
@@ -161,13 +179,59 @@ final class WakeWordService {
         }
 
         let spokenReply = UserDefaults.standard.object(forKey: StorageKeys.spokenWakeReply) as? Bool ?? true
-        if spokenReply {
-            let turkish = AssistantLanguage.current.prefersTurkish
-            let utterance = AVSpeechUtterance(string: turkish ? "Efendim?" : "Yes?")
-            utterance.voice = AVSpeechSynthesisVoice(language: turkish ? "tr-TR" : "en-US")
-            utterance.preUtteranceDelay = 0.3 // let the chime finish first
-            speech.stopSpeaking(at: .immediate)
-            speech.speak(utterance)
+        guard spokenReply, let session,
+              let clip = WakeReplyCache.shared.randomClip(turkish: AssistantLanguage.current.prefersTurkish)
+        else { return }
+        Task { [weak session] in
+            try? await Task.sleep(for: .milliseconds(220)) // let the chime ring first
+            session?.playGreeting(clip)
+        }
+    }
+
+    // MARK: - Conversation
+
+    private func conversationPhaseChanged(_ phase: ConversationSession.Phase) {
+        switch phase {
+        case .listening:
+            startCommandWindow(until: conversation?.idleDeadline ?? Date.now.addingTimeInterval(AppConfig.conversationIdleTimeout))
+            setState(.listeningToCommand)
+        case .thinking:
+            setState(.thinking)
+        case .speaking:
+            setState(.speaking)
+        }
+    }
+
+    private func conversationEnded(_ reason: String?) {
+        conversation = nil
+        commandWindow = nil
+        if let reason {
+            errorMessage = reason
+            append(.system, reason)
+        }
+        if state != .sleeping { setState(.listeningForWakeWord) }
+    }
+
+    private func endConversation() {
+        guard let session = conversation else { return }
+        session.onEnd = nil
+        session.end()
+        conversation = nil
+        commandWindow = nil
+    }
+
+    private func startCommandWindow(until end: Date) {
+        let now = Date.now
+        commandWindow = (now, max(end, now.addingTimeInterval(1)))
+    }
+
+    /// Streams a growing transcript into the last bubble of that role (or starts a new one).
+    private func updateLastLine(_ role: TranscriptLine.Role, _ text: String) {
+        guard !text.isEmpty else { return }
+        if let last = transcript.indices.last, transcript[last].role == role {
+            transcript[last].text = text
+        } else {
+            append(role, text)
         }
     }
 
@@ -208,6 +272,7 @@ final class WakeWordService {
     }
 
     private func handleUnexpectedStop(_ message: String) {
+        endConversation()
         commandTimeout?.cancel()
         AudioEngine.shared.setFrameHandler(nil)
         audioLevel = 0

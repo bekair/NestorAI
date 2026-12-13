@@ -34,7 +34,7 @@ struct TranscriptLine: Identifiable, Equatable {
 
     let id = UUID()
     let role: Role
-    let text: String
+    var text: String
     let date: Date
 
     init(role: Role, text: String, date: Date = .now) {

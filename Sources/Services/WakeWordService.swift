@@ -24,6 +24,7 @@ final class WakeWordService {
     @ObservationIgnored private var detector: KeywordDetector?
     @ObservationIgnored private var commandTimeout: Task<Void, Never>?
     @ObservationIgnored private var lastLevelUpdate: TimeInterval = 0
+    @ObservationIgnored private var commandWindow: (start: Date, end: Date)?
     @ObservationIgnored private let liveActivity = LiveActivityController()
     @ObservationIgnored private let speech = AVSpeechSynthesizer()
 
@@ -37,6 +38,12 @@ final class WakeWordService {
         LiveActivityBridge.onStop = { [weak self] in
             UserDefaults.standard.set(false, forKey: StorageKeys.wakeWordEnabled)
             self?.stop()
+        }
+        LiveActivityBridge.onSwitchLanguage = { [weak self] in
+            // Toggle between explicit TR and EN (from Auto, switch away from the current one).
+            let next: AssistantLanguage = AssistantLanguage.current.prefersTurkish ? .english : .turkish
+            UserDefaults.standard.set(next.rawValue, forKey: StorageKeys.assistantLanguage)
+            self?.refreshLiveActivity()
         }
         liveActivity.endLeftovers()
     }
@@ -132,15 +139,18 @@ final class WakeWordService {
         append(.system, AssistantLanguage.current.prefersTurkish ? "Seni duydum" : "Wake word detected")
 
         giveFeedback()
-        setState(.listeningToCommand, alert: UIApplication.shared.applicationState != .active)
-        onWakeWordDetected?()
 
         commandTimeout?.cancel()
+        let now = Date.now
+        commandWindow = (now, now.addingTimeInterval(TimeInterval(placeholderCommandDuration.components.seconds)))
         commandTimeout = Task { [weak self, placeholderCommandDuration] in
             try? await Task.sleep(for: placeholderCommandDuration)
             guard !Task.isCancelled, let self, self.state == .listeningToCommand else { return }
+            self.commandWindow = nil
             self.setState(.listeningForWakeWord)
         }
+        setState(.listeningToCommand, alert: UIApplication.shared.applicationState != .active)
+        onWakeWordDetected?()
     }
 
     private func giveFeedback() {
@@ -183,7 +193,9 @@ final class WakeWordService {
             phase: phase,
             detections: detectionCount,
             lastDetection: lastDetection,
-            turkish: AssistantLanguage.current.prefersTurkish
+            turkish: AssistantLanguage.current.prefersTurkish,
+            commandStartedAt: state == .listeningToCommand ? commandWindow?.start : nil,
+            commandEndsAt: state == .listeningToCommand ? commandWindow?.end : nil
         )
     }
 

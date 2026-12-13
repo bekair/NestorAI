@@ -68,8 +68,8 @@ struct SettingsView: View {
             }
 
             SettingsToggle(
-                title: "Show in Dynamic Island & Lock Screen",
-                caption: "Shows that Hey Bro is listening and lights up when it hears you",
+                title: "Show on Lock Screen",
+                caption: "A live card shows Hey Bro is listening, with Stop and TR/EN buttons. When it hears you, a banner pops up with a countdown. Also uses the Dynamic Island on iPhones that have one."
                 isOn: $liveActivityEnabled
             )
 
@@ -79,14 +79,14 @@ struct SettingsView: View {
                 isOn: $spokenWakeReply
             )
 
-            SectionCaption(text: "Dynamic Island status")
+            SectionCaption(text: "Lock Screen card status")
             VStack(alignment: .leading, spacing: 10) {
                 Text(wakeWord.liveActivityStatus.isEmpty ? "Not started yet" : wakeWord.liveActivityStatus)
                     .font(.footnote.monospaced())
                     .foregroundStyle(Theme.primaryText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Test Dynamic Island now") { wakeWord.testLiveActivity() }
+                Button("Show Lock Screen card now") { wakeWord.testLiveActivity() }
                     .buttonStyle(GlassPillButtonStyle(prominent: true))
             }
             .padding(16)

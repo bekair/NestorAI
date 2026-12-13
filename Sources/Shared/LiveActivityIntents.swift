@@ -15,11 +15,28 @@ struct StopListeningIntent: LiveActivityIntent {
     }
 }
 
+/// Language chip on the Lock Screen card: switches between Turkish and English.
+struct SwitchLanguageIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Switch Hey Bro language"
+
+    init() {}
+
+    func perform() async throws -> some IntentResult {
+        await LiveActivityBridge.switchLanguage()
+        return .result()
+    }
+}
+
 @MainActor
 enum LiveActivityBridge {
     static var onStop: (() -> Void)?
+    static var onSwitchLanguage: (() -> Void)?
 
     static func stopListening() {
         onStop?()
+    }
+
+    static func switchLanguage() {
+        onSwitchLanguage?()
     }
 }

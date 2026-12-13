@@ -16,6 +16,9 @@ struct NestorActivityAttributes: ActivityAttributes {
         var detections: Int
         var lastDetection: Date?
         var turkish: Bool
+        /// Window in which the command is expected after "Hey Bro"; drives the countdown bar.
+        var commandStartedAt: Date?
+        var commandEndsAt: Date?
     }
 
     var startedAt: Date
@@ -62,4 +65,12 @@ extension NestorActivityAttributes.ContentState {
     }
 
     var stopText: String { turkish ? "Durdur" : "Stop" }
+
+    var languageCode: String { turkish ? "TR" : "EN" }
+
+    /// Fixed range for `ProgressView(timerInterval:)`; nil unless waiting for a command.
+    var commandWindow: ClosedRange<Date>? {
+        guard phase == .heard, let start = commandStartedAt, let end = commandEndsAt, start < end else { return nil }
+        return start...end
+    }
 }

@@ -8,7 +8,7 @@ struct NestorLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NestorActivityAttributes.self) { context in
             LockScreenView(state: context.state)
-                .activityBackgroundTint(Color(red: 0.06, green: 0.09, blue: 0.14).opacity(0.88))
+                .activityBackgroundTint(context.state.backgroundTint)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let state = context.state
@@ -52,28 +52,86 @@ struct NestorLiveActivity: Widget {
     }
 }
 
-// MARK: - Lock Screen
+// MARK: - Lock Screen (also StandBy and the alert banner on iPhones without an island)
 
 private struct LockScreenView: View {
     let state: NestorActivityAttributes.ContentState
 
+    private var heard: Bool { state.phase == .heard }
+
     var body: some View {
-        HStack(spacing: 14) {
-            IslandOrb(state: state, size: 50)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Hey Bro \u{2022}")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Text(state.statusText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(state.tint)
-                    .lineLimit(1)
-                DetectionFooter(state: state)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                IslandOrb(state: state, size: heard ? 60 : 50)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hey Bro \u{2022}")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.white.opacity(0.8))
+                    Text(state.statusText)
+                        .font(heard ? .title2.weight(.bold) : .title3.weight(.semibold))
+                        .foregroundStyle(state.tint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    DetectionFooter(state: state)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 8)
-            StopButton(state: state, size: 44)
+
+            // Countdown for the command window; animates on its own without updates.
+            if let window = state.commandWindow {
+                ProgressView(timerInterval: window, countsDown: true) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+                .tint(Color.cyan)
+            }
+
+            HStack(spacing: 10) {
+                LanguageChip(state: state)
+                Spacer(minLength: 0)
+                StopChip(state: state)
+            }
         }
         .padding(16)
+    }
+}
+
+private struct LanguageChip: View {
+    let state: NestorActivityAttributes.ContentState
+
+    var body: some View {
+        Button(intent: SwitchLanguageIntent()) {
+            HStack(spacing: 6) {
+                Image(systemName: "globe")
+                Text(state.languageCode)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Color.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct StopChip: View {
+    let state: NestorActivityAttributes.ContentState
+
+    var body: some View {
+        Button(intent: StopListeningIntent()) {
+            HStack(spacing: 6) {
+                Image(systemName: "stop.fill")
+                Text(state.stopText)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Color.red.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -150,6 +208,14 @@ private struct DetectionFooter: View {
 }
 
 private extension NestorActivityAttributes.ContentState {
+    /// Card background: deep navy while waiting, teal glow while listening to a command.
+    var backgroundTint: Color {
+        switch phase {
+        case .heard: return Color(red: 0.02, green: 0.24, blue: 0.30).opacity(0.92)
+        default: return Color(red: 0.06, green: 0.09, blue: 0.14).opacity(0.88)
+        }
+    }
+
     var tint: Color {
         switch phase {
         case .listening: return Color.white.opacity(0.75)

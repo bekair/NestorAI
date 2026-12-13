@@ -43,6 +43,7 @@ targets:
         INFOPLIST_KEY_NSContactsUsageDescription: "Finds email recipients by name when drafting emails by voice."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Nestor uses your approximate location (your city) to answer questions like the weather here or nearby places."
         OTHER_LDFLAGS: "$(inherited) -lc++"
+        CODE_SIGN_ENTITLEMENTS: Config/NestorAI.entitlements
     info:
       path: Sources/Info.plist
       properties:

@@ -84,6 +84,8 @@ struct SettingsView: View {
 
             LocationCard()
 
+            WeatherTestCard()
+
             SectionCaption(text: "Lock Screen card status")
             VStack(alignment: .leading, spacing: 10) {
                 Text(wakeWord.liveActivityStatus.isEmpty ? "Not started yet" : wakeWord.liveActivityStatus)
@@ -249,6 +251,51 @@ private struct LocationCard: View {
             .foregroundStyle(Theme.secondaryText)
             .padding(.leading, 12)
         }
+    }
+}
+
+/// Temporary: checks whether WeatherKit works with Sideloadly-signed builds.
+private struct WeatherTestCard: View {
+    @State private var probe = WeatherProbe()
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "cloud.sun.fill").foregroundStyle(Color.cyan)
+                Text("WeatherKit test").foregroundStyle(Theme.primaryText)
+                Spacer()
+                if probe.isRunning {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Test") { Task { await probe.run() } }
+                        .buttonStyle(GlassPillButtonStyle(prominent: true))
+                }
+            }
+            if let result = probe.result {
+                Text(result)
+                    .font(.footnote)
+                    .foregroundStyle(probe.succeeded ? Theme.primaryText : Color.orange)
+                    .textSelection(.enabled)
+            }
+            if probe.succeeded {
+                // Apple requires this attribution wherever WeatherKit data is shown.
+                Button {
+                    if let link = probe.attributionLink { openURL(link) }
+                } label: {
+                    AsyncImage(url: probe.attributionLogo) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        Text("\u{F8FF} Weather").font(.caption)
+                    }
+                    .frame(height: 14)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .padding(16)
+        .glassCard()
     }
 }
 

@@ -13,6 +13,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     private(set) var authorization: CLAuthorizationStatus
     private(set) var place: String?
     private(set) var placeUpdatedAt: Date?
+    /// Last coarse fix (memory only), for on-device lookups such as weather.
+    private(set) var lastLocation: CLLocation?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private let geocoder = CLGeocoder()
@@ -74,7 +76,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
-        Task { @MainActor in self.geocode(location) }
+        Task { @MainActor in
+            self.lastLocation = location
+            self.geocode(location)
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

@@ -69,7 +69,7 @@ struct SettingsView: View {
 
             SettingsToggle(
                 title: "Show on Lock Screen",
-                caption: "A live card shows Hey Bro is listening, with Stop and TR/EN buttons. When it hears you, a banner pops up with a countdown. Also uses the Dynamic Island on iPhones that have one."
+                caption: "A live card shows Hey Bro is listening, with Stop and TR/EN buttons. When it hears you, a banner pops up with a countdown. Also uses the Dynamic Island on iPhones that have one.",
                 isOn: $liveActivityEnabled
             )
 

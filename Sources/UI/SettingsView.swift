@@ -106,6 +106,10 @@ struct SettingsView: View {
                     )
                     DiagnosticRow(label: "Gemini model", value: AppConfig.liveModel)
                     DiagnosticRow(label: "Voice", value: AppConfig.voiceName)
+                    Text("Last Gemini close: \(ConversationSession.lastCloseReason ?? "—")")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.secondaryText)
+                        .textSelection(.enabled)
                     DiagnosticRow(
                         label: "Threshold / boost",
                         value: String(format: "%.2f / %.1f", wakeWord.sensitivity.threshold, wakeWord.sensitivity.score)

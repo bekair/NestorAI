@@ -24,6 +24,7 @@ final class GeminiLiveClient: NSObject, URLSessionWebSocketDelegate, @unchecked 
     private let stateLock = NSLock()
     private var closedByClient = false
     private var didReportClose = false
+    private var pendingSetup: [String: Any]?
 
     // MARK: - Connection
 
@@ -37,9 +38,8 @@ final class GeminiLiveClient: NSObject, URLSessionWebSocketDelegate, @unchecked 
         task.maximumMessageSize = 16 * 1024 * 1024
         self.session = session
         self.task = task
+        pendingSetup = setup
         task.resume()
-
-        send(["setup": setup])
         receiveNext()
     }
 
@@ -101,7 +101,15 @@ final class GeminiLiveClient: NSObject, URLSessionWebSocketDelegate, @unchecked 
                 }
                 self.receiveNext()
             case .failure(let error):
-                self.reportClose(error.localizedDescription)
+                // The receive error ("Socket is not connected") hides why the server closed.
+                // Prefer the close frame; give the delegate a moment to deliver it.
+                if let reason = self.closeFrameReason() {
+                    self.reportClose(reason)
+                } else {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                        self.reportClose(self.closeFrameReason() ?? error.localizedDescription)
+                    }
+                }
             }
         }
     }
@@ -170,7 +178,34 @@ final class GeminiLiveClient: NSObject, URLSessionWebSocketDelegate, @unchecked 
         emit(.closed(reason: byClient ? nil : (reason ?? "Connection closed")))
     }
 
+    private func closeFrameReason() -> String? {
+        guard let task, task.closeCode != .invalid else { return nil }
+        let text = task.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        return "Closed (\(task.closeCode.rawValue))\(text.isEmpty ? "" : ": \(text)")"
+    }
+
     // MARK: - URLSessionWebSocketDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol negotiatedProtocol: String?
+    ) {
+        // Like Google's samples: the setup message goes out once the socket is open.
+        guard let setup = pendingSetup else { return }
+        pendingSetup = nil
+        send(["setup": setup])
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }
+        // Handshake failures (bad URL, HTTP 4xx) end up here.
+        if let response = task.response as? HTTPURLResponse, response.statusCode >= 400 {
+            reportClose("HTTP \(response.statusCode)")
+        } else {
+            reportClose(closeFrameReason() ?? error.localizedDescription)
+        }
+    }
 
     func urlSession(
         _ session: URLSession,

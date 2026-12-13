@@ -28,6 +28,11 @@ final class ConversationSession {
     private var assistantTurn = ""
     private var turnFinished = false
     private var greetingPlaying = false
+    /// Set after the server rejected the full setup: retry with only the basics.
+    private var minimalSetup = false
+
+    /// Last reason Gemini closed a connection, for the diagnostics panel.
+    static var lastCloseReason: String?
     private var idleTask: Task<Void, Never>?
     private var thinkingTask: Task<Void, Never>?
     private let uplink = Uplink()
@@ -100,7 +105,7 @@ final class ConversationSession {
     private func setupMessage() -> [String: Any] {
         var resumption: [String: Any] = [:]
         if let resumptionHandle { resumption["handle"] = resumptionHandle }
-        return [
+        var setup: [String: Any] = [
             "model": "models/\(AppConfig.liveModel)",
             "generationConfig": [
                 "responseModalities": ["AUDIO"],
@@ -109,12 +114,15 @@ final class ConversationSession {
                 ],
             ],
             "systemInstruction": ["parts": [["text": SystemPrompt.make(language: AssistantLanguage.current)]]],
-            "tools": [["googleSearch": [String: Any]()]],
             "inputAudioTranscription": [String: Any](),
             "outputAudioTranscription": [String: Any](),
-            "sessionResumption": resumption,
-            "contextWindowCompression": ["slidingWindow": [String: Any]()],
         ]
+        if !minimalSetup {
+            setup["tools"] = [["googleSearch": [String: Any]()]]
+            setup["sessionResumption"] = resumption
+            setup["contextWindowCompression"] = ["slidingWindow": [String: Any]()]
+        }
+        return setup
     }
 
     // MARK: - Events
@@ -190,8 +198,13 @@ final class ConversationSession {
 
         case .closed(let reason):
             guard let reason else { return }
-            // Closed before setup finished = bad key/model: retrying won't help.
+            Self.lastCloseReason = reason
             if ready, resumptionHandle != nil {
+                reconnect()
+            } else if !ready, !minimalSetup, !isKeyError(reason) {
+                // The server refused the setup (e.g. a field this model doesn't support):
+                // retry once with only model, voice, prompt and transcription.
+                minimalSetup = true
                 reconnect()
             } else {
                 end(reason: friendlyError(reason))
@@ -246,9 +259,14 @@ final class ConversationSession {
         }
     }
 
-    private func friendlyError(_ reason: String) -> String {
+    private func isKeyError(_ reason: String) -> Bool {
         let lower = reason.lowercased()
-        if lower.contains("api key") || lower.contains("1007") || lower.contains("permission") {
+        return lower.contains("api key") || lower.contains("api_key") || lower.contains("permission")
+            || lower.contains("http 400") || lower.contains("http 401") || lower.contains("http 403")
+    }
+
+    private func friendlyError(_ reason: String) -> String {
+        if isKeyError(reason) {
             return turkishFirst
                 ? "Gemini API anahtarı geçersiz görünüyor. Ayarlar'dan kontrol et."
                 : "The Gemini API key looks invalid. Check it in Settings."

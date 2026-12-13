@@ -79,6 +79,19 @@ struct SettingsView: View {
                 isOn: $spokenWakeReply
             )
 
+            SectionCaption(text: "Dynamic Island status")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(wakeWord.liveActivityStatus.isEmpty ? "Not started yet" : wakeWord.liveActivityStatus)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(Theme.primaryText)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Test Dynamic Island now") { wakeWord.testLiveActivity() }
+                    .buttonStyle(GlassPillButtonStyle(prominent: true))
+            }
+            .padding(16)
+            .glassCard()
+
             if showDiagnostics {
                 SectionCaption(text: "Wake word diagnostics")
                 VStack(alignment: .leading, spacing: 8) {
@@ -92,7 +105,6 @@ struct SettingsView: View {
                         label: "Threshold / boost",
                         value: String(format: "%.2f / %.1f", wakeWord.sensitivity.threshold, wakeWord.sensitivity.score)
                     )
-                    DiagnosticRow(label: "Live Activity", value: wakeWord.liveActivityError ?? "OK")
                 }
                 .padding(16)
                 .glassCard()

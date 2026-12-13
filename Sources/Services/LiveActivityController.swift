@@ -35,7 +35,12 @@ final class LiveActivityController {
     /// Shows `state`, starting a new activity if needed. `alert` lights up the Lock Screen
     /// and expands the Dynamic Island.
     func show(_ state: State, alert: Bool = false) {
-        guard isEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
+        guard isEnabled else {
+            end()
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            lastError = "iOS reports Live Activities are not allowed for this app"
             end()
             return
         }
@@ -68,7 +73,42 @@ final class LiveActivityController {
             lastError = nil
         } catch {
             // Expected when called from the background; retried when the app is opened.
-            lastError = error.localizedDescription
+            lastError = "\(error)"
+        }
+    }
+
+    /// One-line status for the Settings diagnostics.
+    var statusSummary: String {
+        let allowed = ActivityAuthorizationInfo().areActivitiesEnabled
+        let running = Activity<NestorActivityAttributes>.activities
+        let mine = activity.map { "\($0.activityState)" } ?? "none"
+        var parts = [
+            "allowed: \(allowed ? "yes" : "no")",
+            "setting: \(isEnabled ? "on" : "off")",
+            "activity: \(mine)",
+            "system count: \(running.count)",
+        ]
+        if let lastError { parts.append("error: \(lastError)") }
+        return parts.joined(separator: "\n")
+    }
+
+    /// Starts a test activity with an alert, regardless of the listening state.
+    func test(_ state: State) {
+        lastError = nil
+        let previous = activity
+        activity = nil
+        if let previous {
+            Task { await previous.end(nil, dismissalPolicy: .immediate) }
+        }
+        do {
+            activity = try Activity.request(
+                attributes: NestorActivityAttributes(startedAt: .now),
+                content: ActivityContent(state: state, staleDate: nil, relevanceScore: 100),
+                pushType: nil
+            )
+            startedAt = .now
+        } catch {
+            lastError = "\(error)"
         }
     }
 

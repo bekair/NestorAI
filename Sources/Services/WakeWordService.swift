@@ -15,7 +15,8 @@ final class WakeWordService {
     private(set) var transcript: [TranscriptLine] = []
     private(set) var sensitivity: WakeSensitivity = .current
 
-    var liveActivityError: String? { liveActivity.lastError }
+    /// Refreshed after every Live Activity call so the diagnostics view updates.
+    private(set) var liveActivityStatus = ""
 
     /// Phase 2 hooks Gemini Live in here.
     @ObservationIgnored var onWakeWordDetected: (() -> Void)?
@@ -81,9 +82,23 @@ final class WakeWordService {
     func refreshLiveActivity() {
         guard state.isActive else {
             liveActivity.end()
+            liveActivityStatus = liveActivity.statusSummary
             return
         }
         liveActivity.show(activityState())
+        liveActivityStatus = liveActivity.statusSummary
+    }
+
+    /// Diagnostics button: starts a Live Activity right now and records what iOS says.
+    func testLiveActivity() {
+        liveActivity.test(activityState())
+        liveActivityStatus = liveActivity.statusSummary
+        // Give the async request a moment, then refresh again.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self else { return }
+            self.liveActivityStatus = self.liveActivity.statusSummary
+        }
     }
 
     // MARK: - Private
@@ -153,6 +168,7 @@ final class WakeWordService {
         } else {
             liveActivity.show(activityState(), alert: alert)
         }
+        liveActivityStatus = liveActivity.statusSummary
     }
 
     private func activityState() -> NestorActivityAttributes.ContentState {

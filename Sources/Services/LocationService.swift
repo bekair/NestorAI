@@ -13,8 +13,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     private(set) var authorization: CLAuthorizationStatus
     private(set) var place: String?
     private(set) var placeUpdatedAt: Date?
-    /// Last coarse fix (memory only), for on-device lookups such as weather.
-    private(set) var lastLocation: CLLocation?
+    /// Last fix rounded to ~1 km, kept for weather lookups while locked.
+    private(set) var approximateCoordinate: CLLocationCoordinate2D?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private let geocoder = CLGeocoder()
@@ -22,11 +22,17 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     private static let placeKey = "cachedPlace"
     private static let placeDateKey = "cachedPlaceDate"
+    private static let latKey = "cachedLatitude"
+    private static let lonKey = "cachedLongitude"
 
     private override init() {
         authorization = manager.authorizationStatus
         place = UserDefaults.standard.string(forKey: Self.placeKey)
         placeUpdatedAt = UserDefaults.standard.object(forKey: Self.placeDateKey) as? Date
+        if let lat = UserDefaults.standard.object(forKey: Self.latKey) as? Double,
+           let lon = UserDefaults.standard.object(forKey: Self.lonKey) as? Double {
+            approximateCoordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        }
         super.init()
         manager.delegate = self
         // A city is enough; coarse accuracy is faster and saves battery.
@@ -45,6 +51,11 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     /// The place to give Gemini, or nil when unknown or sharing is off.
     var placeForAssistant: String? {
         Self.sharingEnabled && isAuthorized ? place : nil
+    }
+
+    /// Rounded coordinate for weather, or nil when unknown or sharing is off.
+    var coordinateForWeather: CLLocationCoordinate2D? {
+        Self.sharingEnabled && isAuthorized ? approximateCoordinate : nil
     }
 
     /// Called on first launch: shows the iOS prompt once (iOS never shows it twice).
@@ -77,7 +88,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
         Task { @MainActor in
-            self.lastLocation = location
+            self.storeApproximate(location)
             self.geocode(location)
         }
     }
@@ -87,6 +98,17 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
 
     // MARK: - Private
+
+    private func storeApproximate(_ location: CLLocation) {
+        // Two decimals ≈ 1 km: precise enough for weather, never an exact address.
+        let lat = (location.coordinate.latitude * 100).rounded() / 100
+        let lon = (location.coordinate.longitude * 100).rounded() / 100
+        let changed = approximateCoordinate.map { $0.latitude != lat || $0.longitude != lon } ?? true
+        approximateCoordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        UserDefaults.standard.set(lat, forKey: Self.latKey)
+        UserDefaults.standard.set(lon, forKey: Self.lonKey)
+        if changed { Task { await WeatherProvider.shared.refresh(force: true) } }
+    }
 
     private func geocode(_ location: CLLocation) {
         // Same neighbourhood as last time: nothing to do.

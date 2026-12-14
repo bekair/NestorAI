@@ -39,6 +39,7 @@ struct ContentView: View {
             if phase == .active {
                 wakeWord.refreshLiveActivity()
                 LocationService.shared.refresh()
+                Task { await WeatherProvider.shared.refresh() }
             }
         }
         .onChange(of: language) { _, _ in wakeWord.refreshLiveActivity() }

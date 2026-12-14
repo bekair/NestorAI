@@ -72,14 +72,6 @@ jobs:
             echo "$plist -> CFBundleVersion $version"
             [ -n "$version" ] || { echo "::error::CFBundleVersion missing in $plist"; exit 1; }
           done
-          # Builds are unsigned, so entitlements would be lost. Ad-hoc sign with them so
-          # Sideloadly can see and carry them (WeatherKit) into its own signature.
-          for fw in "build/Payload/${APP_NAME}.app/Frameworks/"*; do
-            [ -e "$fw" ] && codesign -f -s - "$fw"
-          done
-          codesign -f -s - "build/Payload/${APP_NAME}.app/PlugIns/NestorWidgets.appex"
-          codesign -f -s - --entitlements Config/NestorAI.entitlements "build/Payload/${APP_NAME}.app"
-          codesign -d --entitlements - "build/Payload/${APP_NAME}.app"
           cd build && zip -qr "${APP_NAME}-unsigned.ipa" Payload
 
       - name: Upload unsigned IPA artifact

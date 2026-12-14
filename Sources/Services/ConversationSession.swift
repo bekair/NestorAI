@@ -52,7 +52,13 @@ final class ConversationSession {
 
         AudioEngine.shared.onSpeechDrained = { [weak self] in self?.speechDrained() }
         AudioEngine.shared.setLiveHandler { [uplink] samples in uplink.accept(samples) }
-        connect()
+        // Weather goes into the instructions, so get it first if stale (mic audio is
+        // buffered meanwhile, and the greeting clip covers the wait).
+        Task { [weak self] in
+            await WeatherProvider.shared.refreshIfStale(timeout: 1.5)
+            guard let self, !self.ended else { return }
+            self.connect()
+        }
         resetIdleTimer()
     }
 
@@ -117,7 +123,8 @@ final class ConversationSession {
             ],
             "systemInstruction": ["parts": [["text": SystemPrompt.make(
                 language: AssistantLanguage.current,
-                place: LocationService.shared.placeForAssistant
+                place: LocationService.shared.placeForAssistant,
+                weather: WeatherProvider.shared.snapshot
             )]]],
             "inputAudioTranscription": [String: Any](),
             "outputAudioTranscription": [String: Any](),

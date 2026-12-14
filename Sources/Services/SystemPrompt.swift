@@ -2,7 +2,7 @@ import Foundation
 
 /// Nestor's instructions for Gemini Live.
 enum SystemPrompt {
-    static func make(language: AssistantLanguage, place: String?, now: Date = .now) -> String {
+    static func make(language: AssistantLanguage, place: String?, weather: WeatherSnapshot?, now: Date = .now) -> String {
         let languageRule: String
         switch language {
         case .turkish:
@@ -30,6 +30,19 @@ enum SystemPrompt {
             Location: unknown. If a question needs it (weather, nearby places), ask which city.
             """
 
+        var weatherRule = ""
+        if let weather, place != nil {
+            let minutes = max(0, Int(now.timeIntervalSince(weather.fetchedAt) / 60))
+            weatherRule = """
+            Weather at the user's location (from Open-Meteo, \(minutes) min ago):
+            Now: \(weather.currentLine).
+            Next hours: \(weather.next12Hours).
+            \(weather.days.joined(separator: "\n"))
+            Use this for weather questions about "here" instead of searching; summarise it \
+            naturally, rounded, in one or two sentences. For other places, search.
+            """
+        }
+
         return """
         You are Nestor, a personal voice assistant on the user's iPhone. The user wakes you \
         by saying "Hey Bro"; you have already greeted them, so do not greet again.
@@ -43,6 +56,7 @@ enum SystemPrompt {
         Context: it is now \(formatter.string(from: now)) (\(TimeZone.current.identifier)).
 
         \(placeRule)
+        \(weatherRule)
 
         Honesty rule (most important): never pretend to do something you cannot do. Right now \
         you can talk and search the web. You cannot yet save notes, set reminders, read email, \

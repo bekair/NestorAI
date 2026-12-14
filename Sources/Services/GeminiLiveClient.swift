@@ -223,11 +223,15 @@ extension GeminiLiveClient {
     /// the audio (24 kHz PCM16). Used to generate the wake-reply clips.
     static func speakOnce(apiKey: String, text: String, turkish: Bool, timeout: TimeInterval = 25) async throws -> Data {
         let client = GeminiLiveClient()
-        let instruction = """
-        You are only a voice. When you receive a phrase, say exactly that phrase once, \
-        in a warm, relaxed and natural tone, like a friend answering. \
-        Do not add, translate or explain anything. \
-        \(turkish ? "The phrase is Turkish; pronounce it as a native Turkish speaker." : "The phrase is English.")
+        // Same instructions as a real conversation, so the clip sounds like the same
+        // Nestor who answers afterwards; only this one reply is constrained.
+        let base = SystemPrompt.make(language: turkish ? .turkish : .english, place: nil, weather: nil)
+        let instruction = base + """
+
+
+        For this session only: the user has just said "Hey Bro" and you answer them. \
+        When you receive a phrase, say exactly that phrase once, as your natural reply, \
+        in your usual conversational voice. Do not add, translate or explain anything.
         """
         let setup: [String: Any] = [
             "model": "models/\(AppConfig.liveModel)",

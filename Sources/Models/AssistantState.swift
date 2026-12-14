@@ -45,12 +45,17 @@ struct TranscriptLine: Identifiable, Equatable {
 }
 
 extension AssistantLanguage {
-    /// Whether spoken/visible feedback should be Turkish. `Auto` follows the device language.
+    /// Whether spoken/visible feedback should be Turkish. `Auto` follows the language the
+    /// user last spoke to Nestor, or the device language before the first conversation.
     var prefersTurkish: Bool {
         switch self {
         case .turkish: return true
         case .english: return false
-        case .auto: return Locale.preferredLanguages.first?.hasPrefix("tr") ?? false
+        case .auto:
+            if let spoken = UserDefaults.standard.string(forKey: StorageKeys.lastSpokenLanguage) {
+                return spoken == "tr"
+            }
+            return Locale.preferredLanguages.first?.hasPrefix("tr") ?? false
         }
     }
 
@@ -97,4 +102,5 @@ enum StorageKeys {
     static let wakeSensitivity = "wakeSensitivity"
     static let spokenWakeReply = "spokenWakeReply"
     static let shareLocation = "shareLocation"
+    static let lastSpokenLanguage = "lastSpokenLanguage"
 }

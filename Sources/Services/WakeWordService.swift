@@ -1,4 +1,5 @@
 import AVFoundation
+import NaturalLanguage
 import Observation
 import UIKit
 
@@ -228,11 +229,26 @@ final class WakeWordService {
     /// Streams a growing transcript into the last bubble of that role (or starts a new one).
     private func updateLastLine(_ role: TranscriptLine.Role, _ text: String) {
         guard !text.isEmpty else { return }
+        if role == .user { rememberSpokenLanguage(text) }
         if let last = transcript.indices.last, transcript[last].role == role {
             transcript[last].text = text
         } else {
             append(role, text)
         }
+    }
+
+    /// Detects Turkish vs English on-device, so the next "Efendim?"/"Yes?" matches.
+    private func rememberSpokenLanguage(_ text: String) {
+        guard text.count >= 6 else { return }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.turkish, .english]
+        recognizer.processString(text)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first,
+              best.value > 0.7 else { return }
+        let code = best.key == .turkish ? "tr" : "en"
+        guard UserDefaults.standard.string(forKey: StorageKeys.lastSpokenLanguage) != code else { return }
+        UserDefaults.standard.set(code, forKey: StorageKeys.lastSpokenLanguage)
+        refreshLiveActivity()
     }
 
     private func setState(_ newState: AssistantState, alert: Bool = false) {

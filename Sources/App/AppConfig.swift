@@ -22,5 +22,5 @@ enum AppConfig {
     ]
 
     /// Bump to force regeneration of the cached wake-reply clips.
-    static let wakeReplyVersion = 1
+    static let wakeReplyVersion = 2
 }

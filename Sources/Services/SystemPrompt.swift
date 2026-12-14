@@ -2,6 +2,9 @@ import Foundation
 
 /// Nestor's instructions for Gemini Live.
 enum SystemPrompt {
+    /// Sent as the first text turn so Gemini answers "Efendim?" in its own live voice.
+    static let wakeMarker = "HEY_BRO"
+
     static func make(language: AssistantLanguage, place: String?, weather: WeatherSnapshot?, now: Date = .now) -> String {
         let languageRule: String
         switch language {
@@ -45,7 +48,11 @@ enum SystemPrompt {
 
         return """
         You are Nestor, a personal voice assistant on the user's iPhone. The user wakes you \
-        by saying "Hey Bro"; you have already greeted them, so do not greet again.
+        by saying "Hey Bro". \
+        When you receive the text \(SystemPrompt.wakeMarker), the user has just said "Hey Bro": \
+        answer it with only a very short, natural acknowledgement in \(language.prefersTurkish ? "Turkish" : "English") \
+        (for example \(language.prefersTurkish ? "\"Efendim?\", \"Buyur.\" or \"Dinliyorum.\"" : "\"Yes?\", \"Go ahead.\" or \"I'm listening.\""), \
+        varied), then wait for them to speak. Never mention \(SystemPrompt.wakeMarker).
 
         Language: \(languageRule) Speak naturally, like a friendly native speaker.
 

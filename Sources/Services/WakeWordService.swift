@@ -46,6 +46,10 @@ final class WakeWordService {
             self?.refreshLiveActivity()
         }
         liveActivity.endLeftovers()
+        // Pre-recorded wake replies were replaced by Gemini's live reply: delete old clips.
+        let clips = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WakeReplies")
+        try? FileManager.default.removeItem(at: clips)
     }
 
     func start() async {
@@ -61,7 +65,6 @@ final class WakeWordService {
         do {
             try AudioEngine.shared.start()
             setState(.listeningForWakeWord)
-            Task { await WakeReplyCache.shared.generateIfNeeded() }
         } catch {
             AudioEngine.shared.setFrameHandler(nil)
             errorMessage = "Could not start the microphone: \(error.localizedDescription)"
@@ -158,7 +161,8 @@ final class WakeWordService {
             return
         }
 
-        let session = ConversationSession(apiKey: apiKey, turkishFirst: turkish)
+        let spokenReply = UserDefaults.standard.object(forKey: StorageKeys.spokenWakeReply) as? Bool ?? true
+        let session = ConversationSession(apiKey: apiKey, turkishFirst: turkish, greet: spokenReply)
         conversation = session
         session.onPhaseChange = { [weak self] phase in self?.conversationPhaseChanged(phase) }
         session.onUserText = { [weak self] text in self?.updateLastLine(.user, text) }
@@ -177,15 +181,6 @@ final class WakeWordService {
 
         if UIApplication.shared.applicationState == .active {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-        }
-
-        let spokenReply = UserDefaults.standard.object(forKey: StorageKeys.spokenWakeReply) as? Bool ?? true
-        guard spokenReply, let session,
-              let clip = WakeReplyCache.shared.randomClip(turkish: AssistantLanguage.current.prefersTurkish)
-        else { return }
-        Task { [weak session] in
-            try? await Task.sleep(for: .milliseconds(220)) // let the chime ring first
-            session?.playGreeting(clip)
         }
     }
 

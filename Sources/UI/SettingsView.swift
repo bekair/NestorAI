@@ -75,7 +75,7 @@ struct SettingsView: View {
 
             SettingsToggle(
                 title: "Answer \u{201C}Yes?\u{201D} when it hears me",
-                caption: "A short reply in Gemini\u{2019}s voice (\u{201C}Efendim?\u{201D}, \u{201C}Buyur.\u{201D} in Turkish), right after the chime",
+                caption: "Gemini answers \u{201C}Efendim?\u{201D} or \u{201C}Yes?\u{201D} live, in the same voice as the conversation (takes a second or two)",
                 isOn: $spokenWakeReply
             )
 
@@ -133,7 +133,6 @@ private struct GeminiKeyCard: View {
     @State private var draft = ""
     @State private var hasKey = KeychainHelper.read(.geminiAPIKey) != nil
     @State private var message: String?
-    private var replies: WakeReplyCache { WakeReplyCache.shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -166,38 +165,12 @@ private struct GeminiKeyCard: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            if hasKey {
-                HStack(spacing: 8) {
-                    if replies.isGenerating { ProgressView().controlSize(.small) }
-                    Text(replyStatus)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                    Spacer()
-                    if !replies.isGenerating {
-                        Button("Regenerate") {
-                            Task { await replies.generateIfNeeded(force: true) }
-                        }
-                        .font(.caption.weight(.semibold))
-                    }
-                }
-            }
-
             Text(message ?? "Free at aistudio.google.com \u{203A} Get API key. Stored only in this iPhone\u{2019}s Keychain.")
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
         }
         .padding(16)
         .glassCard()
-    }
-
-    private var replyStatus: String {
-        if replies.isGenerating {
-            return "Creating voice replies\u{2026} \(replies.readyCount)/\(replies.totalCount)"
-        }
-        if let error = replies.lastError {
-            return "Voice replies failed: \(error)"
-        }
-        return "Voice replies ready: \(replies.readyCount)/\(replies.totalCount)"
     }
 
     private func save() {
@@ -207,8 +180,6 @@ private struct GeminiKeyCard: View {
             draft = ""
             hasKey = true
             message = "Saved. Say \u{201C}Hey Bro\u{201D} and talk."
-            // A new key may belong to another account: rebuild the clips with it.
-            Task { await replies.generateIfNeeded(force: true) }
         } else {
             message = "Could not save the key to the Keychain."
         }

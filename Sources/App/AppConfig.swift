@@ -14,13 +14,4 @@ enum AppConfig {
 
     /// Conversation ends after this long without speech from either side.
     static let conversationIdleTimeout: TimeInterval = 15
-
-    /// Short replies played right after "Hey Bro", generated once in Gemini's voice.
-    static let wakeReplies: [String: [String]] = [
-        "tr": ["Efendim?", "Buyur.", "Dinliyorum."],
-        "en": ["Yes?", "Go ahead.", "I'm listening."],
-    ]
-
-    /// Bump to force regeneration of the cached wake-reply clips.
-    static let wakeReplyVersion = 2
 }

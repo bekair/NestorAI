@@ -27,7 +27,8 @@ final class ConversationSession {
     private var userTurn = ""
     private var assistantTurn = ""
     private var turnFinished = false
-    private var greetingPlaying = false
+    private let greet: Bool
+    private var greeted = false
     /// Raised each time the server rejects the setup: 1 drops resumption/compression,
     /// 2 also drops Google Search.
     private var fallbackLevel = 0
@@ -38,9 +39,11 @@ final class ConversationSession {
     private var thinkingTask: Task<Void, Never>?
     private let uplink = Uplink()
 
-    init(apiKey: String, turkishFirst: Bool) {
+    /// `greet`: Gemini answers "Efendim?" / "Yes?" itself as soon as the session is ready.
+    init(apiKey: String, turkishFirst: Bool, greet: Bool) {
         self.apiKey = apiKey
         self.turkishFirst = turkishFirst
+        self.greet = greet
     }
 
     // MARK: - Lifecycle
@@ -60,15 +63,6 @@ final class ConversationSession {
             self.connect()
         }
         resetIdleTimer()
-    }
-
-    /// Plays the cached "Efendim?" clip. Without echo cancellation the mic is muted
-    /// meanwhile, so Gemini doesn't answer its own greeting.
-    func playGreeting(_ pcm: Data) {
-        guard !ended else { return }
-        greetingPlaying = true
-        uplink.speaking = true
-        AudioEngine.shared.enqueueSpeech(pcm)
     }
 
     func end(reason: String? = nil) {
@@ -147,6 +141,11 @@ final class ConversationSession {
         case .setupComplete:
             ready = true
             reconnects = 0
+            // Only on the first connection, not when resuming after a reconnect.
+            if greet, !greeted {
+                greeted = true
+                client?.sendText(SystemPrompt.wakeMarker)
+            }
             uplink.client = client
 
         case .inputTranscript(let text):
@@ -232,10 +231,6 @@ final class ConversationSession {
     }
 
     private func speechDrained() {
-        if greetingPlaying {
-            greetingPlaying = false
-            if phase != .speaking { uplink.speaking = false }
-        }
         guard !ended, phase == .speaking else { return }
         uplink.speaking = false
         setPhase(.listening)

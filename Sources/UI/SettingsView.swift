@@ -84,6 +84,9 @@ struct SettingsView: View {
 
             LocationCard()
 
+            SectionCaption(text: "Apple Notes test")
+            AppleNotesTestCard()
+
             SectionCaption(text: "Lock Screen card status")
             VStack(alignment: .leading, spacing: 10) {
                 Text(wakeWord.liveActivityStatus.isEmpty ? "Not started yet" : wakeWord.liveActivityStatus)
@@ -228,6 +231,42 @@ private struct LocationCard: View {
             .foregroundStyle(Theme.secondaryText)
             .padding(.leading, 12)
         }
+    }
+}
+
+/// Temporary: checks whether notes can reach Apple Notes automatically, also while locked.
+private struct AppleNotesTestCard: View {
+    private var bridge: AppleNotesBridge { AppleNotesBridge.shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button("Send test note in 20 seconds") { Task { await bridge.sendTestNote() } }
+                .buttonStyle(GlassPillButtonStyle(prominent: true))
+            Text("Tap, then lock the iPhone and wait 30 seconds before unlocking")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+
+            if let error = bridge.errorMessage {
+                Text(error).font(.footnote).foregroundStyle(Color.orange)
+            }
+            if let test = bridge.test {
+                VStack(alignment: .leading, spacing: 6) {
+                    DiagnosticRow(label: "Notification due", value: time(test.dueAt))
+                    DiagnosticRow(label: "Shortcut started", value: step(test.fetchedAt, test.fetchedWhileLocked))
+                    DiagnosticRow(label: "Shortcut finished", value: step(test.confirmedAt, test.confirmedWhileLocked))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glassCard()
+    }
+
+    private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }
+
+    private func step(_ date: Date?, _ locked: Bool?) -> String {
+        guard let date else { return "Not yet" }
+        return time(date) + (locked == true ? " (locked)" : " (unlocked)")
     }
 }
 

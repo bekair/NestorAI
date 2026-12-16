@@ -4,6 +4,10 @@ import SwiftUI
 struct NestorApp: App {
     @State private var wakeWord = WakeWordService()
 
+    init() {
+        AppleNotesBridge.shared.activate()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

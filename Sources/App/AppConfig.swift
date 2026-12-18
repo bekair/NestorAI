@@ -15,7 +15,10 @@ enum AppConfig {
     /// Conversation ends after this long without speech from either side.
     static let conversationIdleTimeout: TimeInterval = 15
 
-    /// iCloud link to the shared "Nestor to Apple Notes" shortcut. While nil, the connect
-    /// sheet shows manual steps instead of an Add button.
-    static let notesShortcutURL: URL? = nil
+    /// Live values (see `RemoteConfig`), editable in the repo without an app release.
+    static let remoteConfigURL = URL(string: "https://raw.githubusercontent.com/bekair/NestorAI/main/Config/remote.json")!
+
+    /// iCloud link to the shared "Nestor to Apple Notes" shortcut (trigger + 3 actions),
+    /// used when the remote file can't be loaded. Keep in step with Config/remote.json.
+    static let notesShortcutFallbackURL = URL(string: "https://www.icloud.com/shortcuts/ab04ae1c58e1466b8c5d547be682d010")!
 }

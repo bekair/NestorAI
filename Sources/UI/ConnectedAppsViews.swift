@@ -111,22 +111,9 @@ struct AppleNotesConnectSheet: View {
             }
 
             step(1, "Add the automation") {
-                if let link = AppConfig.notesShortcutURL {
-                    Button("Add the Nestor shortcut") { openURL(link) }
-                        .buttonStyle(GlassPillButtonStyle(prominent: true))
-                    Text("Tap Add Shortcut, then switch the automation on if Shortcuts asks.")
-                } else {
-                    Text("""
-                    In the Shortcuts app: Automation \u{203A} + \u{203A} Notification \u{203A} app Nestor AI, \
-                    title \u{201C}\(AppleNotesBridge.notificationTitle)\u{201D}, Run Immediately. Then add these \
-                    actions in order: Get New Nestor Notes \u{2192} Create Note (with that result) \
-                    \u{2192} Confirm Nestor Notes Saved.
-                    """)
-                    Button("Open Shortcuts") {
-                        if let url = URL(string: "shortcuts://") { openURL(url) }
-                    }
-                    .buttonStyle(GlassPillButtonStyle())
-                }
+                Button("Add the Nestor shortcut") { openURL(RemoteConfig.shared.notesShortcutURL) }
+                    .buttonStyle(GlassPillButtonStyle(prominent: true))
+                Text("Tap Add Shortcut. Then open it in the Shortcuts app and switch Automation on at the top, so it runs by itself.")
             }
 
             step(2, "Check that it works") {
@@ -153,6 +140,7 @@ struct AppleNotesConnectSheet: View {
                     .foregroundStyle(Theme.secondaryText)
             }
         }
+        .task { await RemoteConfig.shared.refresh() }
         .presentationDetents([.large])
         .preferredColorScheme(.dark)
     }

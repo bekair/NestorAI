@@ -14,4 +14,8 @@ enum AppConfig {
 
     /// Conversation ends after this long without speech from either side.
     static let conversationIdleTimeout: TimeInterval = 15
+
+    /// iCloud link to the shared "Nestor to Apple Notes" shortcut. While nil, the connect
+    /// sheet shows manual steps instead of an Add button.
+    static let notesShortcutURL: URL? = nil
 }

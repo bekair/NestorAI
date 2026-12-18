@@ -40,6 +40,7 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nestor AI listens for your Hey Bro wake word and voice commands in Turkish and English."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Used for on-device transcription and language practice."
         INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Creates and reads your Apple Reminders with spoken audio notifications."
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Lets Nestor read and add calendar events when you ask by voice."
         INFOPLIST_KEY_NSContactsUsageDescription: "Finds email recipients by name when drafting emails by voice."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Nestor uses your approximate location (your city) to answer questions like the weather here or nearby places."
         OTHER_LDFLAGS: "$(inherited) -lc++"

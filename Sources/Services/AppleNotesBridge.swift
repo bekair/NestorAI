@@ -25,7 +25,7 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
 
     /// The automation filters on this title.
     nonisolated static let notificationTitle = "Nestor note"
-    static let testDelay: TimeInterval = 20
+    static let testDelay: TimeInterval = 8
 
     private(set) var test: TestNote?
     private(set) var errorMessage: String?
@@ -90,6 +90,8 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
         note.confirmedWhileLocked = Self.isLocked
         test = note
         store()
+        // The whole chain worked end to end: Apple Notes counts as connected.
+        ConnectedApps.shared.markAppleNotesConnected(true)
         return true
     }
 

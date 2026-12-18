@@ -118,7 +118,8 @@ final class ConversationSession {
             "systemInstruction": ["parts": [["text": SystemPrompt.make(
                 language: AssistantLanguage.current,
                 place: LocationService.shared.placeForAssistant,
-                weather: WeatherProvider.shared.snapshot
+                weather: WeatherProvider.shared.snapshot,
+                apps: ConnectedApps.shared.summaryForAssistant
             )]]],
             "inputAudioTranscription": [String: Any](),
             "outputAudioTranscription": [String: Any](),

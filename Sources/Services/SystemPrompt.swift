@@ -5,7 +5,7 @@ enum SystemPrompt {
     /// Sent as the first text turn so Gemini answers "Efendim?" in its own live voice.
     static let wakeMarker = "HEY_BRO"
 
-    static func make(language: AssistantLanguage, place: String?, weather: WeatherSnapshot?, now: Date = .now) -> String {
+    static func make(language: AssistantLanguage, place: String?, weather: WeatherSnapshot?, apps: String? = nil, now: Date = .now) -> String {
         let languageRule: String
         switch language {
         case .turkish:
@@ -46,6 +46,16 @@ enum SystemPrompt {
             """
         }
 
+        var appsRule = ""
+        if let apps {
+            appsRule = """
+            Connected apps (the user connects them in the Nestor app under Settings, Connected apps): \(apps). \
+            If the user asks for something that needs an app that is not connected, tell them \
+            it is not connected yet and that they can connect it there. Do not offer this for \
+            apps that are not available yet.
+            """
+        }
+
         return """
         You are Nestor, a personal voice assistant on the user's iPhone. The user wakes you \
         by saying "Hey Bro". \
@@ -64,6 +74,8 @@ enum SystemPrompt {
 
         \(placeRule)
         \(weatherRule)
+
+        \(appsRule)
 
         Honesty rule (most important): never pretend to do something you cannot do. Right now \
         you can talk and search the web. You cannot yet save notes, set reminders, read email, \

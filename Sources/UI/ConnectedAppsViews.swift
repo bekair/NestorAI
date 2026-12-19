@@ -91,7 +91,7 @@ struct AppleNotesConnectSheet: View {
     @State private var awaitingReturn = false
     @State private var checking = false
     @State private var checkFailed = false
-    @State private var appendSent = false
+    @State private var sentKind: AppleNotesBridge.TestKind?
     private var bridge: AppleNotesBridge { AppleNotesBridge.shared }
     private var connected: Bool { ConnectedApps.shared.status(.appleNotes) == .connected }
 
@@ -148,10 +148,10 @@ struct AppleNotesConnectSheet: View {
                     .buttonStyle(GlassPillButtonStyle())
                     .disabled(checking)
                 if connected {
-                    Button("Test adding to a note") { Task { await runCheck(append: true) } }
+                    Button("Test adding to a note") { Task { await runCheck(.append) } }
                         .buttonStyle(GlassPillButtonStyle())
                         .disabled(checking)
-                    if appendSent {
+                    if sentKind == .append {
                         Text("Sent. In Apple Notes, the newest \u{201C}Nestor test note\u{201D} should end with a new \u{201C}Added\u{2026}\u{201D} line.")
                     }
                 }
@@ -161,6 +161,7 @@ struct AppleNotesConnectSheet: View {
             }
 
             if connected {
+                rewriteCard
                 Button("Disconnect", role: .destructive) {
                     ConnectedApps.shared.markAppleNotesConnected(false)
                 }
@@ -189,14 +190,14 @@ struct AppleNotesConnectSheet: View {
     }
 
     /// Sends a test note and waits for the shortcut to confirm it saved it.
-    private func runCheck(append: Bool = false) async {
+    private func runCheck(_ kind: AppleNotesBridge.TestKind = .create) async {
         guard !checking else { return }
         checking = true
         checkFailed = false
-        appendSent = false
+        sentKind = nil
         let sentAt = Date.now
         // The longer wait leaves time to lock the iPhone for the locked test.
-        await bridge.sendTestNote(after: append ? 8 : 2, append: append)
+        await bridge.sendTestNote(after: kind == .create ? 2 : 8, kind: kind)
         var saved = false
         if bridge.errorMessage == nil {
             for _ in 0..<40 {
@@ -208,8 +209,36 @@ struct AppleNotesConnectSheet: View {
             }
         }
         checking = false
-        appendSent = append && saved
+        sentKind = saved ? kind : nil
         checkFailed = !saved && bridge.errorMessage == nil
+    }
+
+    /// Optional: lets Nestor change text inside a note by deleting and rebuilding it.
+    private var rewriteCard: some View {
+        @Bindable var bridge = AppleNotesBridge.shared
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle("Allow Nestor to rewrite notes", isOn: $bridge.allowRewrite)
+                .font(.headline)
+                .foregroundStyle(Theme.primaryText)
+                .tint(Theme.accentGreen)
+            Text("Off: Nestor only adds lines to the end of a note. On: Nestor can change text inside a note, by deleting it in Apple Notes and creating it again from its own copy.")
+            if bridge.allowRewrite {
+                Text("Photos, checklists, formatting and anything you typed into that note in Apple Notes are lost when it is rewritten.")
+                    .foregroundStyle(Color.orange)
+                Text("One more switch is needed: iPhone Settings \u{203A} Apps \u{203A} Shortcuts \u{203A} Advanced \u{203A} Allow Deleting Without Confirmation.")
+                Button("Test rewriting a note") { Task { await runCheck(.rewrite) } }
+                    .buttonStyle(GlassPillButtonStyle())
+                    .disabled(checking)
+                if sentKind == .rewrite {
+                    Text("Sent. The newest \u{201C}Nestor test note\u{201D} should now say \u{201C}Rewritten\u{2026}\u{201D}, and the old one should be gone.")
+                }
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.secondaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glassCard()
     }
 
     private func step<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {

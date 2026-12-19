@@ -82,11 +82,15 @@ struct ConnectedAppsSection: View {
     }
 }
 
-/// Apple Notes has no permission to ask for, so connecting means adding Nestor's shortcut
-/// automation and proving it works with a test note.
+/// Apple Notes has no permission to ask for, so connecting means adding Nestor's shortcut,
+/// switching its automation on (iOS always imports it off), and proving it works.
 struct AppleNotesConnectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var awaitingReturn = false
+    @State private var checking = false
+    @State private var checkFailed = false
     private var bridge: AppleNotesBridge { AppleNotesBridge.shared }
     private var connected: Bool { ConnectedApps.shared.status(.appleNotes) == .connected }
 
@@ -100,7 +104,7 @@ struct AppleNotesConnectSheet: View {
                 Button("Done") { dismiss() }
                     .buttonStyle(GlassPillButtonStyle())
             }
-            Text("Nestor always keeps your notes itself. Connecting also copies each new note into Apple Notes, using a Shortcuts automation on this iPhone (iOS 27 or later).")
+            Text("Nestor always keeps your notes itself. Connecting also copies each new note into Apple Notes, using a shortcut on this iPhone (iOS 27 or later).")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
 
@@ -110,23 +114,40 @@ struct AppleNotesConnectSheet: View {
                     .foregroundStyle(Theme.accentGreen)
             }
 
-            step(1, "Add the automation") {
+            step(1, "Add the shortcut") {
                 Button("Add the Nestor shortcut") { openURL(RemoteConfig.shared.notesShortcutURL) }
                     .buttonStyle(GlassPillButtonStyle(prominent: true))
-                Text("Tap Add Shortcut. Then open it in the Shortcuts app and switch Automation on at the top, so it runs by itself.")
+                Text("Shortcuts opens. Tap Add Shortcut, then come back here.")
             }
 
-            step(2, "Check that it works") {
-                Button("Send a test note") { Task { await bridge.sendTestNote() } }
+            step(2, "Turn it on") {
+                Button("Open the shortcut") { openShortcut() }
                     .buttonStyle(GlassPillButtonStyle(prominent: true))
-                Text("A test note should appear in Apple Notes within a few seconds. Lock the iPhone right after tapping to also test it while locked.")
+                Text("In the top box, tap the round \u{203A} button and switch Automation on. Then come back here.")
+                AutomationHint()
+            }
+
+            step(3, "Check") {
+                if checking {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Sending a test note to Apple Notes\u{2026}")
+                    }
+                } else if checkFailed {
+                    Text("Not connected yet. Is Automation switched on?")
+                        .foregroundStyle(Color.orange)
+                    Button("Open the shortcut") { openShortcut() }
+                        .buttonStyle(GlassPillButtonStyle())
+                } else if connected {
+                    Text("A test note was saved in Apple Notes. New notes are copied automatically, also while the iPhone is locked.")
+                } else {
+                    Text("Nestor checks by itself when you come back from step 2.")
+                }
+                Button(connected ? "Send another test note" : "Check now") { Task { await runCheck() } }
+                    .buttonStyle(GlassPillButtonStyle())
+                    .disabled(checking)
                 if let error = bridge.errorMessage {
                     Text(error).foregroundStyle(Color.orange)
-                }
-                if let test = bridge.test {
-                    statusRow("Notification due", time(test.dueAt))
-                    statusRow("Shortcut started", stepText(test.fetchedAt, test.fetchedWhileLocked))
-                    statusRow("Note saved", stepText(test.confirmedAt, test.confirmedWhileLocked))
                 }
             }
 
@@ -135,14 +156,48 @@ struct AppleNotesConnectSheet: View {
                     ConnectedApps.shared.markAppleNotesConnected(false)
                 }
                 .buttonStyle(GlassPillButtonStyle())
-                Text("To stop the copying completely, also delete the automation in the Shortcuts app.")
+                Text("To stop the copying completely, also delete the shortcut in the Shortcuts app.")
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
             }
         }
         .task { await RemoteConfig.shared.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from switching the automation on: check without being asked.
+            guard phase == .active, awaitingReturn else { return }
+            awaitingReturn = false
+            Task { await runCheck() }
+        }
         .presentationDetents([.large])
         .preferredColorScheme(.dark)
+    }
+
+    private func openShortcut() {
+        awaitingReturn = true
+        var components = URLComponents(string: "shortcuts://open-shortcut")!
+        components.queryItems = [URLQueryItem(name: "name", value: AppConfig.notesShortcutName)]
+        if let url = components.url { openURL(url) }
+    }
+
+    /// Sends a test note and waits for the shortcut to confirm it saved it.
+    private func runCheck() async {
+        guard !checking else { return }
+        checking = true
+        checkFailed = false
+        let sentAt = Date.now
+        await bridge.sendTestNote(after: 2)
+        var saved = false
+        if bridge.errorMessage == nil {
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(500))
+                if let confirmed = bridge.test?.confirmedAt, confirmed >= sentAt {
+                    saved = true
+                    break
+                }
+            }
+        }
+        checking = false
+        checkFailed = !saved && bridge.errorMessage == nil
     }
 
     private func step<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -158,19 +213,42 @@ struct AppleNotesConnectSheet: View {
         .padding(16)
         .glassCard()
     }
+}
 
-    private func statusRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Text(value).foregroundStyle(Theme.primaryText).monospacedDigit()
+/// Small drawing of the shortcut's top box, showing where the switch is.
+private struct AutomationHint: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "bell.fill").foregroundStyle(Theme.secondaryText)
+                Text("When I receive a notification from Nestor AI")
+                    .foregroundStyle(Theme.primaryText)
+                Image(systemName: "chevron.right.circle")
+                    .font(.title3)
+                    .foregroundStyle(Color.cyan)
+                    .padding(4)
+                    .overlay(Circle().stroke(Color.orange, lineWidth: 2))
+            }
+            Divider().overlay(Color.white.opacity(0.15))
+            HStack {
+                Text("Automation").foregroundStyle(Theme.primaryText)
+                Spacer()
+                Capsule()
+                    .fill(Theme.accentGreen)
+                    .frame(width: 44, height: 26)
+                    .overlay(alignment: .trailing) {
+                        Circle().fill(Color.white).padding(3)
+                    }
+                    .padding(3)
+                    .overlay(Capsule().stroke(Color.orange, lineWidth: 2))
+            }
         }
-    }
-
-    private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .standard) }
-
-    private func stepText(_ date: Date?, _ locked: Bool?) -> String {
-        guard let date else { return "Not yet" }
-        return time(date) + (locked == true ? " (locked)" : " (unlocked)")
+        .font(.caption)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [5]))
+        )
+        .accessibilityHidden(true)
     }
 }

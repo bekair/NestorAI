@@ -15,6 +15,9 @@ enum AppConfig {
     /// Conversation ends after this long without speech from either side.
     static let conversationIdleTimeout: TimeInterval = 15
 
+    /// Name of the shared shortcut, used to open it directly in the Shortcuts app.
+    static let notesShortcutName = "Nestor To Apple Notes"
+
     /// Live values (see `RemoteConfig`), editable in the repo without an app release.
     static let remoteConfigURL = URL(string: "https://raw.githubusercontent.com/bekair/NestorAI/main/Config/remote.json")!
 

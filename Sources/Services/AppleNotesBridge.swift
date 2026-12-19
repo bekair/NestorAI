@@ -44,7 +44,7 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    func sendTestNote() async {
+    func sendTestNote(after delay: TimeInterval = AppleNotesBridge.testDelay) async {
         errorMessage = nil
         let center = UNUserNotificationCenter.current()
         do {
@@ -55,7 +55,7 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
             let time = Date.now.formatted(date: .abbreviated, time: .standard)
             test = TestNote(
                 text: "Nestor test note\nCreated \(time)",
-                dueAt: .now.addingTimeInterval(Self.testDelay)
+                dueAt: .now.addingTimeInterval(delay)
             )
             store()
 
@@ -63,7 +63,7 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
             content.title = Self.notificationTitle
             content.body = "Saving a note to Apple Notes"
             // Scheduled with iOS, so it arrives even if Nestor is suspended meanwhile.
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Self.testDelay, repeats: false)
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false)
             try await center.add(UNNotificationRequest(
                 identifier: "apple-notes-test", content: content, trigger: trigger
             ))

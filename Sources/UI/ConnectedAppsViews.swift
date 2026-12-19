@@ -91,6 +91,7 @@ struct AppleNotesConnectSheet: View {
     @State private var awaitingReturn = false
     @State private var checking = false
     @State private var checkFailed = false
+    @State private var appendSent = false
     private var bridge: AppleNotesBridge { AppleNotesBridge.shared }
     private var connected: Bool { ConnectedApps.shared.status(.appleNotes) == .connected }
 
@@ -146,6 +147,14 @@ struct AppleNotesConnectSheet: View {
                 Button(connected ? "Send another test note" : "Check now") { Task { await runCheck() } }
                     .buttonStyle(GlassPillButtonStyle())
                     .disabled(checking)
+                if connected {
+                    Button("Test adding to a note") { Task { await runCheck(append: true) } }
+                        .buttonStyle(GlassPillButtonStyle())
+                        .disabled(checking)
+                    if appendSent {
+                        Text("Sent. In Apple Notes, the newest \u{201C}Nestor test note\u{201D} should end with a new \u{201C}Added\u{2026}\u{201D} line.")
+                    }
+                }
                 if let error = bridge.errorMessage {
                     Text(error).foregroundStyle(Color.orange)
                 }
@@ -180,12 +189,14 @@ struct AppleNotesConnectSheet: View {
     }
 
     /// Sends a test note and waits for the shortcut to confirm it saved it.
-    private func runCheck() async {
+    private func runCheck(append: Bool = false) async {
         guard !checking else { return }
         checking = true
         checkFailed = false
+        appendSent = false
         let sentAt = Date.now
-        await bridge.sendTestNote(after: 2)
+        // The longer wait leaves time to lock the iPhone for the locked test.
+        await bridge.sendTestNote(after: append ? 8 : 2, append: append)
         var saved = false
         if bridge.errorMessage == nil {
             for _ in 0..<40 {
@@ -197,6 +208,7 @@ struct AppleNotesConnectSheet: View {
             }
         }
         checking = false
+        appendSent = append && saved
         checkFailed = !saved && bridge.errorMessage == nil
     }
 

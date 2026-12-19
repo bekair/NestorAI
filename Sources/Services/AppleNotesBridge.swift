@@ -16,6 +16,8 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
 
     struct TestNote: Codable {
         var text: String
+        /// Title of the Apple Note to add to. For a new note: a value no note is named.
+        var target: String?
         var dueAt: Date
         var fetchedAt: Date?
         var fetchedWhileLocked: Bool?
@@ -26,6 +28,7 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
     /// The automation filters on this title.
     nonisolated static let notificationTitle = "Nestor note"
     static let testDelay: TimeInterval = 8
+    static let testNoteTitle = "Nestor test note"
 
     private(set) var test: TestNote?
     private(set) var errorMessage: String?
@@ -44,7 +47,8 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    func sendTestNote(after delay: TimeInterval = AppleNotesBridge.testDelay) async {
+    /// `append` adds a line to the existing test note instead of creating a new one.
+    func sendTestNote(after delay: TimeInterval = AppleNotesBridge.testDelay, append: Bool = false) async {
         errorMessage = nil
         let center = UNUserNotificationCenter.current()
         do {
@@ -54,7 +58,8 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
             }
             let time = Date.now.formatted(date: .abbreviated, time: .standard)
             test = TestNote(
-                text: "Nestor test note\nCreated \(time)",
+                text: append ? "Added \(time)" : "\(Self.testNoteTitle)\nCreated \(time)",
+                target: append ? Self.testNoteTitle : "nestor-new-\(UUID().uuidString)",
                 dueAt: .now.addingTimeInterval(delay)
             )
             store()
@@ -81,6 +86,12 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
         test = note
         store()
         return note.text
+    }
+
+    /// The shortcut looks for a note with this title: found means add to it, else create.
+    func pendingTarget() -> String? {
+        guard let note = test, note.confirmedAt == nil else { return nil }
+        return note.target ?? "nestor-new-\(UUID().uuidString)"
     }
 
     /// Returns false when there was nothing waiting for confirmation.
@@ -125,6 +136,21 @@ struct GetNewNestorNotesIntent: AppIntent {
             throw NestorNotesError.nothingPending
         }
         return .result(value: text)
+    }
+}
+
+struct GetNestorNoteTargetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get Nestor Note Target"
+    static let description = IntentDescription("Returns the title of the Apple Note that the waiting text should be added to.")
+    static let openAppWhenRun = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        guard let target = AppleNotesBridge.shared.pendingTarget() else {
+            throw NestorNotesError.nothingPending
+        }
+        return .result(value: target)
     }
 }
 

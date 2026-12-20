@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main
@@ -13,6 +14,7 @@ struct NestorApp: App {
             ContentView()
                 .environment(wakeWord)
                 .preferredColorScheme(.dark)
+                .modelContainer(NoteStore.shared.container)
         }
     }
 }

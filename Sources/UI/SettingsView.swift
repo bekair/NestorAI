@@ -110,6 +110,7 @@ struct SettingsView: View {
                     )
                     DiagnosticRow(label: "Gemini model", value: AppConfig.liveModel)
                     DiagnosticRow(label: "Voice", value: AppConfig.voiceName)
+                    DiagnosticRow(label: "Gemini setup", value: ConversationSession.lastSetupSummary ?? "\u{2014}")
                     Text("Last Gemini close: \(ConversationSession.lastCloseReason ?? "—")")
                         .font(.caption.monospaced())
                         .foregroundStyle(Theme.secondaryText)

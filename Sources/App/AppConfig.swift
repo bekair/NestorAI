@@ -3,10 +3,10 @@ import Foundation
 /// Developer-controlled configuration. Not exposed in Settings: when Google changes
 /// models or voices, update these values and ship a new release.
 enum AppConfig {
-    /// Gemini Live model used for conversations and for the wake-reply clips.
+    /// Gemini Live model used for conversations.
     static let liveModel = "gemini-4-live"
 
-    /// Prebuilt Gemini voice. Changing it regenerates the wake-reply clips automatically.
+    /// Prebuilt Gemini voice.
     static let voiceName = "Puck"
 
     static let liveEndpoint =

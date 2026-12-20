@@ -38,6 +38,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 wakeWord.refreshLiveActivity()
+                AppleNotesBridge.shared.pump()
                 LocationService.shared.refresh()
                 Task { await WeatherProvider.shared.refresh() }
             }

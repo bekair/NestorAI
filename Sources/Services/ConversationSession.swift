@@ -29,9 +29,15 @@ final class ConversationSession {
     private var turnFinished = false
     private let greet: Bool
     private var greeted = false
-    /// Raised each time the server rejects the setup: 1 drops resumption/compression,
-    /// 2 also drops Google Search.
+    /// Raised each time the server rejects the setup: 1 drops Google Search (it may not
+    /// combine with Nestor's own tools), 2 also drops resumption/compression, 3 drops the tools.
     private var fallbackLevel = 0
+    private static let maxFallbackLevel = 3
+    private var canSearch: Bool { fallbackLevel < 1 }
+    private var hasTools: Bool { fallbackLevel < 3 }
+
+    /// What the last accepted setup included, for the diagnostics panel.
+    static var lastSetupSummary: String?
 
     /// Last reason Gemini closed a connection, for the diagnostics panel.
     static var lastCloseReason: String?
@@ -119,15 +125,18 @@ final class ConversationSession {
                 language: AssistantLanguage.current,
                 place: LocationService.shared.placeForAssistant,
                 weather: WeatherProvider.shared.snapshot,
-                apps: ConnectedApps.shared.summaryForAssistant
+                apps: ConnectedApps.shared.summaryForAssistant,
+                canSearch: canSearch,
+                hasTools: hasTools
             )]]],
             "inputAudioTranscription": [String: Any](),
             "outputAudioTranscription": [String: Any](),
         ]
+        var tools: [[String: Any]] = []
+        if hasTools { tools.append(["functionDeclarations": AssistantTools.declarations]) }
+        if canSearch { tools.append(["googleSearch": [String: Any]()]) }
+        if !tools.isEmpty { setup["tools"] = tools }
         if fallbackLevel < 2 {
-            setup["tools"] = [["googleSearch": [String: Any]()]]
-        }
-        if fallbackLevel < 1 {
             setup["sessionResumption"] = resumption
             setup["contextWindowCompression"] = ["slidingWindow": [String: Any]()]
         }
@@ -142,6 +151,8 @@ final class ConversationSession {
         case .setupComplete:
             ready = true
             reconnects = 0
+            Self.lastSetupSummary = "level \(fallbackLevel): "
+                + (hasTools ? "tools" : "no tools") + ", " + (canSearch ? "search" : "no search")
             // Only on the first connection, not when resuming after a reconnect.
             if greet, !greeted {
                 greeted = true
@@ -196,28 +207,30 @@ final class ConversationSession {
             resumptionHandle = handle
 
         case .toolCall(let calls):
-            // No app tools yet (Phase 3+). Answer honestly so Gemini can tell the user.
-            let responses: [[String: Any]] = calls.map { call in
-                [
-                    "id": call["id"] ?? "",
-                    "name": call["name"] ?? "",
-                    "response": [
-                        "status": "unsupported",
-                        "reason": "This action is not available in Nestor yet.",
-                        "alternative": "Tell the user it is coming in a later version.",
-                    ],
-                ]
+            thinkingTask?.cancel()
+            if phase == .listening { setPhase(.thinking) }
+            resetIdleTimer()
+            let client = self.client
+            Task { [weak self] in
+                var responses: [[String: Any]] = []
+                for call in calls {
+                    let name = call["name"] as? String ?? ""
+                    let result = await AssistantTools.run(name: name, args: call["args"] as? [String: Any] ?? [:])
+                    responses.append(["id": call["id"] ?? "", "name": name, "response": result])
+                }
+                guard let self, !self.ended else { return }
+                client?.sendToolResponses(responses)
+                self.resetIdleTimer()
             }
-            client?.sendToolResponses(responses)
 
         case .closed(let reason):
             guard let reason else { return }
             Self.lastCloseReason = reason
             if ready, resumptionHandle != nil {
                 reconnect()
-            } else if !ready, fallbackLevel < 2, !isKeyError(reason) {
-                // The server refused the setup (e.g. a field this model doesn't support):
-                // retry with fewer options, keeping Google Search as long as possible.
+            } else if !ready, fallbackLevel < Self.maxFallbackLevel, !isKeyError(reason) {
+                // The server refused the setup (e.g. a combination this model doesn't
+                // support): retry with fewer options, keeping Nestor's tools as long as possible.
                 fallbackLevel += 1
                 reconnect()
             } else {

@@ -4,22 +4,21 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// Test of the automatic route into Apple Notes (which has no API for other apps).
+/// The automatic route into Apple Notes (which has no API for other apps).
 ///
 /// Nestor posts a notification; an iOS 27 Shortcuts automation reacts to it, asks Nestor
-/// for the note ("Get New Nestor Notes"), creates it in Apple Notes, and reports back
+/// for the waiting text ("Get New Nestor Notes") and where it goes ("Get Nestor Note To
+/// Replace", "Get Nestor Note Target"), saves it in Apple Notes, and reports back
 /// ("Confirm Nestor Notes Saved"). The note text itself is never in the notification.
+/// Changes wait in a queue and go through one at a time.
 @Observable
 @MainActor
 final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AppleNotesBridge()
 
+    /// Progress of the latest test note, for the connect sheet.
     struct TestNote: Codable {
         var text: String
-        /// Title of the Apple Note to add to. For a new note: a value no note is named.
-        var target: String?
-        /// Title of the Apple Note to delete first (rewrite). Otherwise a value no note is named.
-        var replaceTarget: String?
         var dueAt: Date
         var fetchedAt: Date?
         var fetchedWhileLocked: Bool?
@@ -27,13 +26,32 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
         var confirmedWhileLocked: Bool?
     }
 
+    /// One change waiting to be copied to Apple Notes.
+    struct Pending: Codable {
+        var id = UUID()
+        var text: String
+        /// Title of the Apple Note to add to, or a value no note is named (create a new one).
+        var target: String
+        /// Title of the Apple Note to delete first (rewrite), or a value no note is named.
+        var replaceTarget: String
+        var isTest = false
+        var attempts = 0
+        var postedAt: Date?
+        var fetchedAt: Date?
+    }
+
+    enum TestKind { case create, append, rewrite }
+
     /// The automation filters on this title.
     nonisolated static let notificationTitle = "Nestor note"
     static let testDelay: TimeInterval = 8
     static let testNoteTitle = "Nestor test note"
     private static let rewriteKey = "appleNotesAllowRewrite"
-
-    enum TestKind { case create, append, rewrite }
+    private static let testKey = "appleNotesTest"
+    private static let queueKey = "appleNotesQueue"
+    /// How long one change may take before it is sent again.
+    private static let inFlightWindow: TimeInterval = 45
+    private static let maxAttempts = 3
 
     /// Off by default: rewriting deletes the Apple Note and builds it again from Nestor's copy.
     var allowRewrite: Bool = UserDefaults.standard.bool(forKey: AppleNotesBridge.rewriteKey) {
@@ -42,12 +60,17 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
 
     private(set) var test: TestNote?
     private(set) var errorMessage: String?
-
-    private static let storageKey = "appleNotesTest"
+    private(set) var queue: [Pending] = []
+    /// Changes that were given up on after several tries (the automation is probably off).
+    private(set) var droppedCount = 0
 
     private override init() {
-        if let data = UserDefaults.standard.data(forKey: Self.storageKey) {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Self.testKey) {
             test = try? JSONDecoder().decode(TestNote.self, from: data)
+        }
+        if let data = defaults.data(forKey: Self.queueKey) {
+            queue = (try? JSONDecoder().decode([Pending].self, from: data)) ?? []
         }
         super.init()
     }
@@ -55,30 +78,69 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
     /// Call at launch, so notifications are also delivered while Nestor is open.
     func activate() {
         UNUserNotificationCenter.current().delegate = self
+        pump()
+    }
+
+    // MARK: - Sending
+
+    /// Queues a change for Apple Notes. `target` nil creates a new note; `replaceTarget`
+    /// deletes that note first (only while rewriting is allowed).
+    func enqueue(text: String, target: String? = nil, replaceTarget: String? = nil) {
+        queue.append(Pending(
+            text: text,
+            target: target ?? Self.noMatch(),
+            replaceTarget: (allowRewrite ? replaceTarget : nil) ?? Self.noMatch()
+        ))
+        store()
+        pump()
     }
 
     /// `.append` adds a line to the existing test note; `.rewrite` deletes it and creates it again.
     func sendTestNote(after delay: TimeInterval = AppleNotesBridge.testDelay, kind: TestKind = .create) async {
         errorMessage = nil
-        let center = UNUserNotificationCenter.current()
         do {
-            guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+            guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) else {
                 errorMessage = "Notifications are off. Turn them on in iPhone Settings \u{203A} Nestor AI."
                 return
             }
-            let time = Date.now.formatted(date: .abbreviated, time: .standard)
-            let text: String
-            switch kind {
-            case .create: text = "\(Self.testNoteTitle)\nCreated \(time)"
-            case .append: text = "Added \(time)"
-            case .rewrite: text = "\(Self.testNoteTitle)\nRewritten \(time)"
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        let time = Date.now.formatted(date: .abbreviated, time: .standard)
+        let text: String
+        switch kind {
+        case .create: text = "\(Self.testNoteTitle)\nCreated \(time)"
+        case .append: text = "Added \(time)"
+        case .rewrite: text = "\(Self.testNoteTitle)\nRewritten \(time)"
+        }
+        test = TestNote(text: text, dueAt: .now.addingTimeInterval(delay))
+        // A test goes first and replaces any earlier test still waiting.
+        queue.removeAll { $0.isTest }
+        queue.insert(Pending(
+            text: text,
+            target: kind == .append ? Self.testNoteTitle : Self.noMatch(),
+            replaceTarget: kind == .rewrite && allowRewrite ? Self.testNoteTitle : Self.noMatch(),
+            isTest: true
+        ), at: 0)
+        store()
+        pump(delay: delay, force: true)
+    }
+
+    /// Posts the notification for the first waiting change, unless one is already on its way.
+    func pump(delay: TimeInterval = 1, force: Bool = false) {
+        while let head = queue.first {
+            if !force, let posted = head.postedAt, Date.now.timeIntervalSince(posted) < Self.inFlightWindow {
+                return
             }
-            test = TestNote(
-                text: text,
-                target: kind == .append ? Self.testNoteTitle : Self.noMatch(),
-                replaceTarget: kind == .rewrite && allowRewrite ? Self.testNoteTitle : Self.noMatch(),
-                dueAt: .now.addingTimeInterval(delay)
-            )
+            if head.attempts >= Self.maxAttempts {
+                queue.removeFirst()
+                droppedCount += 1
+                continue
+            }
+            queue[0].attempts += 1
+            queue[0].postedAt = .now.addingTimeInterval(delay)
+            queue[0].fetchedAt = nil
             store()
 
             let content = UNMutableNotificationContent()
@@ -86,50 +148,51 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
             content.body = "Saving a note to Apple Notes"
             // Scheduled with iOS, so it arrives even if Nestor is suspended meanwhile.
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false)
-            try await center.add(UNNotificationRequest(
-                identifier: "apple-notes-test", content: content, trigger: trigger
-            ))
-        } catch {
-            errorMessage = error.localizedDescription
+            let request = UNNotificationRequest(
+                identifier: "apple-notes-\(head.id.uuidString)-\(head.attempts)",
+                content: content,
+                trigger: trigger
+            )
+            UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+            return
         }
+        store()
     }
 
     // MARK: - Called by the Shortcuts actions
 
     func takePendingText() -> String? {
-        guard var note = test, note.confirmedAt == nil else { return nil }
-        note.fetchedAt = .now
-        note.fetchedWhileLocked = Self.isLocked
-        test = note
+        guard !queue.isEmpty else { return nil }
+        queue[0].fetchedAt = .now
+        if queue[0].isTest {
+            test?.fetchedAt = .now
+            test?.fetchedWhileLocked = Self.isLocked
+        }
         store()
-        return note.text
+        return queue[0].text
     }
 
     /// The shortcut looks for a note with this title: found means add to it, else create.
-    func pendingTarget() -> String? {
-        guard let note = test, note.confirmedAt == nil else { return nil }
-        return note.target ?? Self.noMatch()
-    }
+    func pendingTarget() -> String? { queue.first?.target }
 
     /// The shortcut deletes the note with this title before saving, when it finds one.
     func pendingReplaceTarget() -> String? {
-        guard let note = test, note.confirmedAt == nil else { return nil }
-        guard allowRewrite else { return Self.noMatch() }
-        return note.replaceTarget ?? Self.noMatch()
+        guard let head = queue.first else { return nil }
+        return allowRewrite ? head.replaceTarget : Self.noMatch()
     }
-
-    /// A title no Apple Note has, so the shortcut's search finds nothing.
-    private static func noMatch() -> String { "nestor-none-\(UUID().uuidString)" }
 
     /// Returns false when there was nothing waiting for confirmation.
     func confirmSaved() -> Bool {
-        guard var note = test, note.fetchedAt != nil, note.confirmedAt == nil else { return false }
-        note.confirmedAt = .now
-        note.confirmedWhileLocked = Self.isLocked
-        test = note
+        guard let head = queue.first, head.fetchedAt != nil else { return false }
+        queue.removeFirst()
+        if head.isTest {
+            test?.confirmedAt = .now
+            test?.confirmedWhileLocked = Self.isLocked
+        }
         store()
         // The whole chain worked end to end: Apple Notes counts as connected.
         ConnectedApps.shared.markAppleNotesConnected(true)
+        pump()
         return true
     }
 
@@ -138,8 +201,13 @@ final class AppleNotesBridge: NSObject, UNUserNotificationCenterDelegate {
     /// With a passcode, protected data becomes unavailable shortly after locking.
     private static var isLocked: Bool { !UIApplication.shared.isProtectedDataAvailable }
 
+    /// A title no Apple Note has, so the shortcut's search finds nothing.
+    private static func noMatch() -> String { "nestor-none-\(UUID().uuidString)" }
+
     private func store() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(test), forKey: Self.storageKey)
+        let defaults = UserDefaults.standard
+        defaults.set(try? JSONEncoder().encode(test), forKey: Self.testKey)
+        defaults.set(try? JSONEncoder().encode(queue), forKey: Self.queueKey)
     }
 
     nonisolated func userNotificationCenter(

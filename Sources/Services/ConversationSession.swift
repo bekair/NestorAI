@@ -60,6 +60,12 @@ final class ConversationSession {
         uplink.muteWhileSpeaking = !echoCancelling
 
         AudioEngine.shared.onSpeechDrained = { [weak self] in self?.speechDrained() }
+        // Gemini's transcript can lag behind a long sentence, so the microphone itself
+        // also keeps the conversation open while the user is talking.
+        uplink.onVoice = { [weak self] in
+            guard let self, !self.ended, self.phase != .speaking else { return }
+            self.resetIdleTimer()
+        }
         AudioEngine.shared.setLiveHandler { [uplink] samples in uplink.accept(samples) }
         // Weather goes into the instructions, so get it first if stale (mic audio is
         // buffered meanwhile, and the greeting clip covers the wait).
@@ -80,6 +86,7 @@ final class ConversationSession {
         AudioEngine.shared.onSpeechDrained = nil
         AudioEngine.shared.flushSpeech()
         uplink.client = nil
+        uplink.onVoice = nil
         client?.onEvent = nil
         client?.close()
         client = nil
@@ -306,6 +313,15 @@ private final class Uplink: @unchecked Sendable {
     private var _client: GeminiLiveClient?
     private var _speaking = false
     private var _muteWhileSpeaking = false
+    private var _onVoice: (@MainActor () -> Void)?
+    private var noiseFloor: Float = 0.005
+    private var lastVoiceReport = Date.distantPast
+
+    /// Called on the main actor, at most once a second, while the user is audibly talking.
+    var onVoice: (@MainActor () -> Void)? {
+        get { lock.withLock { _onVoice } }
+        set { lock.withLock { _onVoice = newValue } }
+    }
 
     var client: GeminiLiveClient? {
         get { lock.withLock { _client } }
@@ -322,6 +338,24 @@ private final class Uplink: @unchecked Sendable {
 
     private static let chunkBytes = 3_200 // 100 ms at 16 kHz, 16-bit
 
+    /// Speech is clearly louder than the room's steady background. Call with the lock held.
+    private func reportVoiceIfHeard(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        var sum: Float = 0
+        for sample in samples { sum += sample * sample }
+        let level = (sum / Float(samples.count)).squareRoot()
+        if level < noiseFloor * 2 {
+            noiseFloor = noiseFloor * 0.98 + level * 0.02
+        } else {
+            // Rise slowly, so lasting loud noise stops counting as speech.
+            noiseFloor *= 1.002
+        }
+        guard level > max(0.012, noiseFloor * 3), let onVoice = _onVoice,
+              Date.now.timeIntervalSince(lastVoiceReport) >= 1 else { return }
+        lastVoiceReport = .now
+        DispatchQueue.main.async { MainActor.assumeIsolated { onVoice() } }
+    }
+
     func accept(_ samples: [Float]) {
         lock.lock()
         let muted = _muteWhileSpeaking && _speaking
@@ -329,6 +363,7 @@ private final class Uplink: @unchecked Sendable {
             lock.unlock()
             return
         }
+        reportVoiceIfHeard(samples)
         pending.reserveCapacity(pending.count + samples.count * 2)
         for sample in samples {
             let clamped = max(-1, min(1, sample))

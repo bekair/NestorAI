@@ -23,5 +23,5 @@ enum AppConfig {
 
     /// iCloud link to the shared "Nestor to Apple Notes" shortcut (trigger + 3 actions),
     /// used when the remote file can't be loaded. Keep in step with Config/remote.json.
-    static let notesShortcutFallbackURL = URL(string: "https://www.icloud.com/shortcuts/ab04ae1c58e1466b8c5d547be682d010")!
+    static let notesShortcutFallbackURL = URL(string: "https://www.icloud.com/shortcuts/68401a5f933142ddb2612be5846ad188")!
 }

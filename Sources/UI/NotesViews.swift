@@ -166,6 +166,9 @@ struct SpokenRemindersView: View {
                          : "Connect it so Nestor can create reminders and speak them aloud when they are due.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondaryText)
+                    if let problem = ConnectedApps.shared.connectProblems[.reminders] {
+                        Text(problem).font(.caption.monospaced()).foregroundStyle(Color.orange)
+                    }
                     if status == .notConnected {
                         Button("Connect") {
                             Task {

@@ -54,6 +54,10 @@ final class ConnectedApps {
     static let shared = ConnectedApps()
 
     private(set) var statuses: [ConnectedApp: ConnectionStatus] = [:]
+    /// Why the last Connect attempt did not work, shown under the app's row.
+    private(set) var connectProblems: [ConnectedApp: String] = [:]
+    /// iOS said yes in this session, even if its status value is one we do not know.
+    @ObservationIgnored private var grantedNow: Set<ConnectedApp> = []
 
     @ObservationIgnored private let eventStore = EKEventStore()
     private static let notesKey = "appleNotesConnected"
@@ -70,8 +74,8 @@ final class ConnectedApps {
     func refresh() {
         statuses = [
             .appleNotes: UserDefaults.standard.bool(forKey: Self.notesKey) ? .connected : .notConnected,
-            .reminders: Self.eventStatus(.reminder),
-            .calendar: Self.eventStatus(.event),
+            .reminders: grantedNow.contains(.reminders) ? .connected : Self.eventStatus(.reminder),
+            .calendar: grantedNow.contains(.calendar) ? .connected : Self.eventStatus(.event),
             .contacts: Self.contactsStatus(),
             .gmail: .comingSoon,
         ]
@@ -80,13 +84,31 @@ final class ConnectedApps {
     /// Shows the iOS permission prompt. Apple Notes has no permission: it is connected
     /// through the shortcut flow (`AppleNotesConnectSheet`) and verified by `AppleNotesBridge`.
     func connect(_ app: ConnectedApp) async {
-        switch app {
-        case .reminders: _ = try? await eventStore.requestFullAccessToReminders()
-        case .calendar: _ = try? await eventStore.requestFullAccessToEvents()
-        case .contacts: _ = try? await CNContactStore().requestAccess(for: .contacts)
-        case .appleNotes, .gmail: break
+        connectProblems[app] = nil
+        var granted: Bool?
+        var failure: String?
+        do {
+            switch app {
+            case .reminders: granted = try await eventStore.requestFullAccessToReminders()
+            case .calendar: granted = try await eventStore.requestFullAccessToEvents()
+            case .contacts: granted = try await CNContactStore().requestAccess(for: .contacts)
+            case .appleNotes, .gmail: break
+            }
+        } catch {
+            failure = error.localizedDescription
         }
+        if granted == true { grantedNow.insert(app) }
         refresh()
+        if status(app) != .connected, app != .appleNotes, app != .gmail {
+            let raw: Int
+            switch app {
+            case .reminders: raw = EKEventStore.authorizationStatus(for: .reminder).rawValue
+            case .calendar: raw = EKEventStore.authorizationStatus(for: .event).rawValue
+            default: raw = CNContactStore.authorizationStatus(for: .contacts).rawValue
+            }
+            let answer = granted.map { $0 ? "allowed" : "not allowed" } ?? "no answer"
+            connectProblems[app] = "iOS answered: \(answer), status \(raw)" + (failure.map { ", error: \($0)" } ?? "")
+        }
     }
 
     /// Called once the shortcut has really saved a note, so "Connected" is never a guess.
@@ -112,7 +134,8 @@ final class ConnectedApps {
     private static func eventStatus(_ type: EKEntityType) -> ConnectionStatus {
         switch EKEventStore.authorizationStatus(for: type) {
         case .fullAccess: return .connected
-        case .denied, .restricted: return .denied
+        // Adding without reading is not enough for Nestor; it can only be changed in Settings.
+        case .denied, .restricted, .writeOnly: return .denied
         default: return .notConnected
         }
     }

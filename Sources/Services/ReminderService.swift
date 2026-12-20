@@ -24,7 +24,7 @@ final class ReminderService {
     private let store = EKEventStore()
     private let speech = SpokenAlertWriter()
 
-    private var connected: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+    private var connected: Bool { ConnectedApps.shared.status(.reminders) == .connected }
 
     // MARK: - Reading
 

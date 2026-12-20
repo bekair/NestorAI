@@ -48,7 +48,7 @@ struct ConnectedAppsSection: View {
         case .connected: return "Connected"
         case .denied: return "Access is off in iPhone Settings"
         case .comingSoon: return "Coming soon"
-        case .notConnected: return app.purpose
+        case .notConnected: return apps.connectProblems[app] ?? app.purpose
         }
     }
 
